@@ -94,11 +94,11 @@ body { line-height: 1.45; }
 h1 { page-break-before: always; font-size: 1.5em; }
 h2 { font-size: 1.25em; margin-top: 1.4em; }
 h3 { font-size: 1.1em; }
-code { font-family: "Courier New", Courier, monospace; font-size: 0.85em; }
+code { font-family: inherit; font-size: 1em; font-style: italic; }
 pre { font-family: "Courier New", Courier, monospace; font-size: 0.75em; line-height: 1.25;
       white-space: pre-wrap; word-wrap: break-word; margin: 0.6em 0; padding: 0.3em 0.5em;
       border-left: 2px solid #999; font-style: normal; }
-pre code { font-size: 1em; }
+pre code { font-family: inherit; font-size: 1em; font-style: normal; }
 table { border-collapse: collapse; font-size: 0.85em; }
 th, td { border: 1px solid #999; padding: 0.2em 0.4em; vertical-align: top; }
 blockquote { margin-left: 1em; padding-left: 0.6em; border-left: 3px solid #bbb; font-style: italic; }
