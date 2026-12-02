@@ -1,0 +1,31 @@
+name: payment-disputes
+
+on:
+  push:
+    paths:
+      - "architecture/orchestration/payment-disputes/**"
+      - "architecture/pom.xml"
+      - "pom.xml"
+      - ".github/workflows/payment-disputes.yml"
+  pull_request:
+    paths:
+      - "architecture/orchestration/payment-disputes/**"
+      - "architecture/pom.xml"
+      - "pom.xml"
+      - ".github/workflows/payment-disputes.yml"
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+      # Labs and workflow tests use Temporal's in-process test server: no Temporal service needed.
+      - name: Test
+        run: mvn -B -pl architecture/orchestration/payment-disputes -am test
