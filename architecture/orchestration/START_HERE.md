@@ -25,12 +25,10 @@ cd architecture/orchestration/payment-disputes
 # Tests and labs (no server required)
 mvn -q test
 
-# Dev server + worker in one command; UI on http://localhost:8233
-./run-local.sh
+# Dev server (UI on http://localhost:8233), then the worker in a second terminal
+temporal server start-dev
+mvn -q spring-boot:run
 ```
-
-Session 2 runs the server and the worker in two terminals on purpose, so you see each part; after
-that, `run-local.sh` does both.
 
 ## What is already built
 
