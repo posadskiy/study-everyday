@@ -1,165 +1,129 @@
-# Session 10 — Capstone: build, explain, defend (2 h)
+# Session 10 — Capstone
 
-| Block | Time | What |
-|---|---|---|
-| Build | 55 min | Add `getStage()` and `cancel` to `RefundWorkflow`, with tests |
-| Final check A | 20 min | Draw the crash history and narrate the replay |
-| Final check B | 15 min | Which code may run twice / which must be deterministic |
-| Final check C | 10 min | Signal / query / update scenarios |
-| Review | 15 min | Score yourself, write the log entry |
-| Buffer | 5 min | |
+Build one feature into the real refund workflow with what you know, then answer the final questions
+without notes.
 
-**Goal.** Prove the module. No new material: you build with what you know, then answer the three
-final-check items under time pressure, *without notes*.
+## Part 1: build
 
-## Part 1 — Build (55 min)
+Starting point:
+[`RefundWorkflow`](../payment-disputes/src/main/java/com/posadskiy/orchestration/payment/refund/RefundWorkflow.java),
+validate → reserve → PSP → ledger → notify.
 
-Starting point: [`RefundWorkflow`](../payment-disputes/src/main/java/com/posadskiy/orchestration/payment/refund/RefundWorkflow.java)
-runs validate -> reserve -> PSP -> ledger -> notify.
+Requirements:
 
-### Requirements
+1. A query `getStage()` returning `STARTED`, `VALIDATED`, `RESERVED`, `PSP_SUBMITTED`,
+   `LEDGER_POSTED`, `COMPLETED` or `CANCELLED`, updated as each step completes.
+2. A signal `cancel(String reason)`. If it arrives before the PSP step starts, the refund stops:
+   remaining steps are skipped, the stage and the result status become `CANCELLED` (add it to
+   `RefundResult.RefundStatus`). If it arrives after the PSP step started, it is recorded and
+   ignored: money may have moved, and undoing it is the saga problem of module 1.3. Write in a
+   comment why the cut-off is the PSP call.
+3. Check for cancellation between steps, in workflow code, with a plain field. Do not change the
+   activities. Keep the existing test green.
 
-1. **Query `getStage()`** returns one of `STARTED`, `VALIDATED`, `RESERVED`, `PSP_SUBMITTED`,
-   `LEDGER_POSTED`, `COMPLETED`, `CANCELLED`. It is read-only and updated by the workflow as each
-   step completes.
-2. **Signal `cancel(String reason)`**. If the signal arrives **before** the PSP step starts, the
-   refund stops cleanly: remaining steps are skipped, stage becomes `CANCELLED`, and the result
-   has status `CANCELLED`. If it arrives **after** the PSP step started, the signal is recorded
-   but ignored — money may have moved and cancelling here is the saga problem of module 1.3.
-   Write down in a comment *why* you chose the cut-off at the PSP call.
-3. **Where to check.** The check happens between steps (at defined points), not inside an activity.
-   Use a plain field such as `boolean cancelRequested` (workflow code runs on one thread).
-4. Do not change activity code. Do not break the existing test.
+To make "cancel before the PSP" testable you need a deterministic point where a signal can win. The
+simplest: `Workflow.await(Duration.ofSeconds(5), () -> cancelRequested)` before the PSP call.
+Decide whether you would ship that: every refund now takes at least 5 s. (A cooling-off window is a
+real product feature in some payment flows.)
 
-### Hints (read only if stuck)
+Tests to write, each with a one-line comment saying what it proves:
 
-- Add to `RefundWorkflow`: `@QueryMethod String getStage();` and `@SignalMethod void cancel(String reason);`
-- The check between steps is just `if (cancelRequested) return cancelled();`
-- To let a test send the signal *between* steps, start the workflow asynchronously and use an
-  activity implementation that blocks on a latch, or use `env.sleep` plus a `Workflow.await` gate
-  — design this deliberately; it is part of the exercise. (A cleaner design: add a
-  `Workflow.await(Duration.ofSeconds(5), () -> cancelRequested)` "grace window" before the PSP call —
-  discuss what this costs: every refund now takes at least 5 s unless cancelled. Is that acceptable? Why
-  might a *cooling-off* step in a real product exist?)
+- `stageAdvancesThroughTheSteps`: after completion `getStage()` is `COMPLETED` (a query on a closed
+  workflow works).
+- `cancelBeforePspStopsTheRefund`: the PSP activity was never called; result and stage `CANCELLED`.
+- `cancelAfterPspIsIgnored`: send the signal from inside the PSP activity; PSP and ledger ran, the
+  result is `COMPLETED`, and the history still has the `WorkflowExecutionSignaled` event.
+- `queryLeavesNoTrace`: the history length is unchanged by two `getStage()` calls.
+- `replayStillWorks`: record a history, replay it with `WorkflowReplayer` against your code.
+- `breakingChangeIsDetected`: swap validate and reserve in a copy of the class; replaying the old
+  history fails with a non-determinism error.
 
-### Tests to write (acceptance)
+The answer key is
+[`S10CapstoneReferenceTest`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/S10CapstoneReferenceTest.java):
+a test-scope copy of the workflow and the first five tests (it returns the status as a `String`
+instead of `RefundResult`). Open it after your version is green, or after 30 minutes stuck, and
+compare the design choices: where the cut-off is, the cost of the window, what `getStage()` returns
+during it.
 
-| Test | Proves |
-|---|---|
-| `stageAdvancesThroughTheSteps` | After completion `getStage()` is `COMPLETED` (query on a finished workflow works — Lab 6). |
-| `cancelBeforePspStopsTheRefund` | PSP activity was **never called**; result `CANCELLED`; `getStage()` is `CANCELLED`. |
-| `cancelAfterPspIsIgnored` | PSP and ledger ran; result `COMPLETED`; the history still contains the `WorkflowExecutionSignaled` event. |
-| `queryLeavesNoTrace` | History length is unchanged by calling `getStage()` twice. |
-| `replayStillWorks` | Run the workflow, export the history, replay with `WorkflowReplayer` against the new code: green. |
-| `breakingChangeIsDetected` | Swap the order of `reserveFunds` and `validate` in a copy of the class; replaying the old history fails with `NonDeterministicException`. |
+## Part 2: the crash, on paper
 
-Note: `RefundResult.RefundStatus` currently has only `COMPLETED` and `FAILED`; add `CANCELLED`.
-The workflow task cannot decide a cancel cut-off by itself in a test unless you make the timing
-deterministic — that is why the hints below propose a short `Workflow.await` window before the PSP
-call. Think about whether you would ship that window.
+A refund runs; the worker is killed inside `submitToPsp`; a new worker finishes it.
 
-Definition of done: `mvn -q test` green; each test has a one-line comment stating what it proves;
-`learning-log.md` has your entry.
+1. Write the history up to the crash and mark the last event written before it.
+2. Narrate what the new worker does, line by line through `process()`: served from history, or live.
+3. Which activities ran once, which twice, and which code ran again that is not an activity?
+4. How long does recovery take, which setting controls it, and how would you shorten it?
+5. What makes the repeated PSP call harmless?
 
-### Reference solution
+## Part 3: twice versus same every time
 
-Only after your own attempt and tests: a working reference lives in
-[`CapstoneReferenceTest`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/lab11/CapstoneReferenceTest.java)
-(a test-scope copy of the workflow plus five tests covering the table above except the
-`breakingChangeIsDetected` case, which you write yourself). Compare design choices, not just
-green/red: where is the cut-off, what is the cost of the 5 s window, what does `getStage()` return
-during the window?
+1. List what may run more than once, and why each can repeat.
+2. List what must come out the same on every run.
+3. Fine or broken, and the fix:
 
-## Part 2 — Final check A: the crash history (20 min)
+   ```java
+   if (request.amountMinor() > 100_000) activities.review(request);
+   String id = UUID.randomUUID().toString();
+   new Thread(() -> activities.notifyCustomer(r, ref)).start();
+   Workflow.sleep(Duration.ofDays(30));
+   for (var m : new HashSet<>(merchantIds)) activities.settle(m);
+   ```
 
-On paper, from memory. Scenario: a refund runs; the worker is killed during `submitToPsp`; a new
-worker finishes the refund.
+## Part 4: choose the message
 
-1. Draw the **event history** up to the moment of the crash. Number the events. (There are 17.)
-2. Mark the event that is the *last thing written before the crash*.
-3. Draw what the **new worker** does, line by line, using the format of session 4 section 1: for
-   each line of `process()`, say "served from history" or "live".
-4. State: which activities ran **once**, which ran **twice**, and which of the two kinds of code
-   (workflow / activity) ran again after the crash.
-5. State how long the recovery takes and which setting controls it.
-6. State what you would put into the PSP call to make the repeat harmless.
+Signal, query or update, with two reasons each (is it recorded; does the caller need an answer):
+customer adds evidence; dispute status on a dashboard; reviewer approves and the UI shows the new
+state; PSP webhook "refund settled"; support asks "has the customer been notified yet?".
 
-Scoring (1 point each, 6 total):
-- [ ] History structure is correct: a workflow-task triplet before each activity triplet.
-- [ ] The result of `Validate` and `ReserveFunds` appears as completed events.
-- [ ] `SubmitToPsp` is scheduled but has no completion.
-- [ ] Replay is described as "same code, results from history, no activity re-run for finished ones".
-- [ ] Recovery time = start-to-close timeout (about 31 s in the lab), without heartbeats.
-- [ ] Idempotency key stable per refund (e.g. `refundId`) given to the PSP.
+## Part 5: answer aloud, about a minute each
 
-## Part 3 — Final check B: twice vs same-every-time (15 min)
+These are the questions from sessions 1–9 that interview sources actually list, plus the core ones
+any workflow-engine interview reaches:
 
-Answer in two lists, from memory.
+1. A worker crashed in the middle of a payment step. What happens? [practice]
+2. How do you prevent a double refund when the PSP's response was lost? [practice]
+3. Why can't workflow code call an HTTP API or read the clock? [guide]
+4. Is adding a one-second timer before an existing step a safe deploy? [practice]
+5. How do you design a workflow engine that survives restarts? [guide]
+6. Signal or update: when? [core]
+7. How would you wait 30 days for a customer reply? [core]
+8. What is the difference between a child workflow and an activity? [core]
+9. When would you not use Temporal? [design]
 
-1. **May run more than once** (give at least four examples, and the reason each can repeat):
-   activities (retries, timeouts, crash recovery); the PSP HTTP call inside the activity;
-   *workflow code itself* (every replay); a signal handler (every replay); ...
-2. **Must give the same answer each time** (give at least four): workflow control flow; the order
-   and types of commands; values derived from `Workflow.currentTimeMillis`/`randomUUID`; the
-   iteration order of any collection used to issue commands; ...
-3. For each of these five snippets, say "fine" or "breaks determinism" and give the fix:
-   - `if (request.amountMinor() > 100_000) activities.review(request);`
-   - `String id = UUID.randomUUID().toString();`
-   - `new Thread(() -> activities.notifyCustomer(...)).start();`
-   - `Workflow.sleep(Duration.ofDays(30));`
-   - `for (var e : new HashSet<>(merchantIds)) activities.settle(e);`
+## Answers
 
-   (fine; breaks -> `Workflow.randomUUID()`; breaks -> `Async.function`; fine; breaks -> sorted collection.)
+Part 2:
 
-## Part 4 — Final check C: signal, query, update (10 min)
+1. The started event, then a workflow task, validate's three events, a workflow task, reserve's
+   three events, a workflow task, and `ActivityTaskScheduled` for `SubmitToPsp` as the last event.
+   The attempt in flight is not in the history.
+2. `process()` runs from the top. `validate` and `reserveFunds` return their results from the
+   history. `submitToPsp` is already scheduled, so the code waits. When the retry's result is
+   recorded, the code continues live: ledger, notify, return.
+3. Validate and reserve once; `submitToPsp` twice (the killed attempt and the retry). The workflow
+   code ran again, during replay.
+4. About one start-to-close timeout (31 s in the crash lab, with a 30 s timeout). Shorten it with a
+   heartbeat and a short heartbeat timeout, or a smaller start-to-close if the call allows it.
+5. An idempotency key per refund (the refund ID) that the PSP stores, so the retry returns the
+   existing refund.
 
-For each, choose and give **two reasons** (what is recorded; whether the caller needs an answer):
+Part 3:
 
-| Scenario | Your choice | Reasons |
-|---|---|---|
-| Customer adds evidence | | |
-| Show dispute status in a dashboard | | |
-| Reviewer approves; UI must show the new state | | |
-| PSP webhook "refund settled" arrives | | |
-| Support agent asks "has the customer been notified yet?" | | |
+1. Activities (retries, timeouts, crash recovery); the external call inside an activity; workflow
+   code (every replay); signal and update handlers (every replay).
+2. The workflow's control flow and the order and type of its commands; values from
+   `Workflow.currentTimeMillis()` and `Workflow.randomUUID()`; the iteration order of collections
+   that drive commands.
+3. Fine; broken (use `Workflow.randomUUID()`); broken (use `Async.function`); fine; broken (iterate
+   a sorted collection).
 
-(Signal; query; update; signal (keyed by refund ID, idempotent); query.)
+Part 4: signal (recorded, one-way); query (not recorded, read-only); update (recorded, returns the
+new state, can validate); signal (recorded, idempotent on the refund ID); query.
 
-## Part 5 — Self-review (15 min)
+Part 5: the answers are in the sessions: 1 in S05, 2 in S06, 3 in S04, 4 in S04, 5 in S03, 6 in
+S08, 7 in S07, 8 in S09, 9 in S02.
 
-Write in `learning-log.md` (one line per session you did, plus this):
+## Done when
 
-```
-2026-..-.. | 2 | Module 1.1 capstone: getStage + cancel, replay test | <what surprised me>
-```
-
-Then answer, honestly, in your notes:
-
-1. Which session do I understand least? Re-read it and redo its lab tomorrow.
-2. What would I say about replay in an interview in 90 seconds? (Write it, then say it aloud.)
-3. What did the labs show that I did **not** predict? (There should be at least three. If there are none,
-   you probably skipped the "predict first" step — redo two labs properly.)
-   Typical surprises: the failed attempt is absent from the history; recovery time equals the
-   timeout; swapped arguments pass replay; appending a step at the end breaks old histories; a
-   rejected update leaves no update event; a query on a finished workflow works.
-
-### Interview-style questions to answer aloud (60 seconds each)
-
-1. "A worker crashed in the middle of a payment step. What happens?"
-2. "Why can't I call an HTTP API from workflow code?"
-3. "How do you change a deployed workflow safely?" (You do not know the full answer yet — module 1.4
-   — but you can say *why it is a problem* and name replay tests.)
-4. "Signal or update — when?"
-5. "What is the difference between a child workflow and an activity?"
-6. "How would you wait 30 days for a customer reply?"
-7. "How do you prevent a double refund?"
-
-## When this module is done
-
-You are ready for [1.2 Failure semantics](../README.md#12-failure-semantics--15-h) when:
-
-- all ten sessions' labs are green and logged;
-- Final check A scores at least 5 of 6, B and C at least 80%, **without notes**;
-- the capstone tests exist and pass.
-
-If not, repeat the weakest session — do not move on. Everything in module 1.2–1.5 assumes this model.
+The capstone tests pass, and you can do parts 2–5 without notes. Then move on to
+[module 1.2, failure semantics](../README.md#12-failure-semantics--12-h).

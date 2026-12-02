@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Lab 3 driver (module 1.1, session 5): kill a worker in the middle of an activity and watch a
-# second worker take over.
+# Session 5 crash lab (module 1.1, S05 section 4): kill a worker in the middle of an activity and
+# watch a second worker take over.
 #
 # Needs: temporal CLI, Java 25 and Maven on PATH; port 7233 free (no other dev server running).
 # Run from anywhere; takes about 100 s (the first run also builds the classpath).

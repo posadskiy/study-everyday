@@ -1,239 +1,154 @@
-# Session 8 — Signals, queries, updates (2 h)
+# Session 8 — Signals, queries, updates
 
-| Block | Time | What |
-|---|---|---|
-| Read | 30 min | Sections 1–3 |
-| Lab 6 | 35 min | `Lab06SignalQueryUpdateTest` (7 tests) |
-| Read | 15 min | Sections 4–5 |
-| Do | 30 min | Exercises |
-| Check | 10 min | Checkpoint questions |
+A dispute workflow runs for up to 30 days. Meanwhile the outside world wants to tell it something
+("evidence uploaded"), ask it something ("what stage?"), and ask it to do something and answer
+("approve; did it work, and what is the state now?"). Temporal has one message type for each.
 
-**Goal.** For any interaction with a running workflow, pick signal, query or update — and justify it
-by what is recorded, what the caller gets back, and what can go wrong.
+## The three
 
-## 1. The problem: a workflow in the middle of its life
+A **signal** is a one-way message that changes state. The client call returns when the server has
+accepted and recorded it (`WorkflowExecutionSignaled`), not when the workflow has handled it. No
+return value.
 
-A dispute workflow runs for up to 30 days. During that time the outside world wants to:
+A **query** is a read-only question. A worker runs the query handler against the workflow's current
+state and returns the answer. Nothing is recorded.
 
-- **tell** it something: "the merchant uploaded evidence" (and not wait for an answer);
-- **ask** it something: "what stage is dispute d-17 in?" (without changing anything);
-- **ask it to do something and get an answer**: "reviewer Alice approves — did it work, and what is
-  the new state?"
+An **update** is a request that changes state and returns a result. The caller blocks until the
+handler finishes. It can have a validator that rejects the request before anything is recorded.
+Accepted updates are recorded (`WorkflowExecutionUpdateAccepted` and `...UpdateCompleted`).
 
-Each is a different contract. Temporal gives three message types. The lab workflow
-(`ReviewWorkflow` in `Lab06`) has one of each:
+To choose, ask: does the caller need an answer, and must the message change state? No answer and a
+state change: signal. An answer and no change: query. An answer and a change: update.
 
 ```java
 @WorkflowInterface
 public interface ReviewWorkflow {
     @WorkflowMethod  String run(String caseId);
-
     @SignalMethod    void addEvidence(String note);
     @QueryMethod     String stage();
-    @QueryMethod     int evidenceCount();
     @UpdateMethod    String approve(String reviewer);
-    @UpdateValidatorMethod(updateName = "approve") void validateApprove(String reviewer);
+    @UpdateValidatorMethod(updateName = "approve")
+    void validateApprove(String reviewer);
 }
 ```
 
-## 2. The three, side by side
+## Under the hood
 
-| | **Signal** | **Query** | **Update** |
-|---|---|---|---|
-| Direction | Client -> workflow | Client <- workflow | Client <-> workflow |
-| Returns a value? | No (`void`) | Yes | Yes (or an error) |
-| May change workflow state? | Yes | **No** — read-only | Yes |
-| Recorded in history? | **Yes** (`WorkflowExecutionSignaled`) | **No** | **Yes** (`...UpdateAccepted`, `...UpdateCompleted`) |
-| Caller waits for processing? | No — returns once the server accepted it | Yes — gets the answer | Yes — until completed (or rejected) |
-| Can be rejected up front? | No | n/a | **Yes**, by a validator |
-| May run activities / sleep inside the handler? | Yes, in workflow code semantics | **No** (must be fast and pure) | Yes |
-| Works on a finished workflow? | No | **Yes** (reads the final state) | No |
-| Typical use | "Evidence arrived", "Cancel" | "What stage?", dashboard | "Approve and tell me the result" |
+All handlers run on the workflow thread under the same determinism rules as the workflow code.
 
-Memorise the three questions: *Does the sender need an answer? Must the message change state? Must it
-be durable?* (signal: no/yes/yes; query: yes/no/no; update: yes/yes/yes.)
+Signals are events in the history, so on replay each one is delivered to its handler at the same
+position, and state built from signals is rebuilt exactly. They are delivered in the order the server
+accepted them. Signalling a workflow that does not exist or is closed fails.
 
-## 3. What the lab proved
+A query needs a worker to run the handler: it is answered from the worker's cache or after a replay.
+Two consequences measured in the lab: a query fails until the workflow's first workflow task has
+completed, and a query on a closed workflow still works (it replays the history), for as long as the
+history is retained.
 
-Run it:
+An update's validator runs inside a workflow task before the update is accepted. A rejected update
+leaves no update event and changes no state, though the workflow task it ran in may appear as an
+empty triplet. That is the advantage over validating inside a signal handler, where the bad signal
+is recorded either way. An update to a finished workflow is refused before any validator runs.
+
+Signal-with-start sends a signal and starts the workflow if it does not exist, atomically. Typical
+use: "add evidence to dispute d-17, creating the dispute workflow if this is the first message".
+
+## Why "signal, then query" is a race
+
+```java
+workflow.approve();              // as a signal
+String stage = workflow.stage(); // query right after
+```
+
+The signal call returns when the server accepted it, not when the workflow processed it. The query
+can run first and return the old state. An update returns after the handler ran, so it closes that
+gap.
+
+## In production
+
+- **Duplicate signals.** A client whose signal call times out does not know whether it was
+  recorded, and retries. Handlers must tolerate duplicates, for example by keying evidence by ID.
+- **Signals before the workflow is ready.** A signal can arrive before `run()` reaches the code
+  that uses it. Initialise fields at declaration, not at the start of `run()`, or `run()` will
+  overwrite what the signal set.
+- **I/O in handlers.** Handlers are workflow code. Set a field; let the main flow call activities.
+- **Queries as a database.** Each query runs workflow code on a worker, fails when no worker is up,
+  and is expensive at scale. For dashboards, publish state outward (search attributes, a read model
+  in a database).
+- **Returning internal mutable state from a query.** Return copies.
+- **Many signals grow the history**; a workflow that receives thousands needs continue-as-new
+  (session 9).
+
+## Interview questions
+
+1. [design] A carrier webhook says a package was delivered. How does it reach the running order
+   workflow, and what is recorded?
+2. [core] Signal, query or update for: customer adds evidence; dashboard shows dispute status;
+   reviewer approves and the UI must show the new state?
+3. [core] Why is "send a signal, then query" racy?
+4. [core] A client's signal call timed out. What do you do, and what must the handler guarantee?
+5. [core] Why validate in an update validator rather than in a signal handler?
+
+The design article covers signals only. None of the interview sources asks about queries or updates,
+so treat questions 2–5 as practice.
+
+## Lab
 
 ```bash
-mvn -q test -Dtest=Lab06SignalQueryUpdateTest
+mvn -q test -Dtest=S08SignalQueryUpdateTest
 ```
 
-### Signals
+In
+[`S08SignalQueryUpdateTest`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/S08SignalQueryUpdateTest.java),
+a review case waits up to 7 days for approval:
 
-```java
-workflow.addEvidence("tracking-123");
-workflow.addEvidence("delivery-photo");
-assertThat(workflow.evidenceCount()).isEqualTo(2);
-// history contains exactly two EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED
-```
+- `signalChangesStateAndIsRecordedInHistory`: two signals, two `WorkflowExecutionSignaled` events.
+- `queryReadsStateAndAddsNoEvents`: two queries, zero new events.
+- `updateReturnsAnAnswerAndIsRecordedInHistory`: the reviewer gets an answer back; accepted and
+  completed update events are in the history.
+- `validatorRejectsABadUpdateBeforeAnythingIsRecorded`: a blank reviewer is rejected with
+  `WorkflowUpdateException`; no update event, state unchanged.
+- `updateAfterTheWorkflowFinishedIsRefused`: `WorkflowNotFoundException`; the validator never runs.
+- `queryStillWorksAfterTheWorkflowFinished`: reads `APPROVED` from a closed workflow.
+- `withoutApprovalTheSevenDayTimerExpiresTheReview`: nobody acts, and the timer ends the review.
 
-A signal is **an event in the history**. On replay, the SDK feeds the signal to the handler at the
-same position, so state built from signals is reproduced. Ordering: signals are delivered in the
-order they were accepted by the server.
-
-Delivery semantics: if the workflow does not exist, the signal call fails. If it is closed, the call
-fails. There is **no response** — if the client crashes after sending, it does not know whether the
-server got it. For must-not-lose inputs, retry the signal call (design the handler to tolerate
-duplicates, e.g. keyed by an evidence ID) — idempotency again.
-
-### Queries
-
-```java
-int eventsBefore = historyTypes().size();
-assertThat(workflow.stage()).isEqualTo("WAITING_FOR_REVIEW");
-assertThat(workflow.stage()).isEqualTo("WAITING_FOR_REVIEW");
-assertThat(historyTypes()).hasSize(eventsBefore);     // two queries, zero new events
-```
-
-A query is answered by **running the workflow code (from cache or by replay) and calling the
-handler**. It writes nothing. Consequences:
-
-- It must be **read-only** and fast. Mutating state in a query is a bug the engine will not stop
-  (it would be lost anyway on the next replay).
-- It needs a worker running right now to answer (a query on a workflow with no available worker
-  times out).
-- It reads *current in-memory state*, i.e. the state after the last completed workflow task.
-- **It fails before the workflow's first task has completed.** The lab's `setUp` had to poll
-  `stage()` until it answered `WAITING_FOR_REVIEW`; a query sent in the first milliseconds, before
-  any worker had run the workflow once, errors. Real clients should treat "workflow just started"
-  as a transient condition.
-- **It works after completion**: `queryStillWorksAfterTheWorkflowHasFinished` reads `APPROVED` from a
-  closed workflow (as long as the history is retained). Handy for "show me the final state".
-
-### Updates
-
-```java
-String answer = workflow.approve("alice");
-// "approved by alice with 1 evidence item(s)"
-```
-
-Recorded as `WORKFLOW_EXECUTION_UPDATE_ACCEPTED` and `WORKFLOW_EXECUTION_UPDATE_COMPLETED` in our
-run. The caller blocks until the handler returns, and gets the **return value** — or an exception.
-
-**Validators.** `@UpdateValidatorMethod` runs *before* the update is accepted. It receives the same
-arguments, reads state, and may throw to reject. Rejected updates are **not written to the history**:
-
-```java
-assertThatThrownBy(() -> workflow.approve(" ")).isInstanceOf(WorkflowUpdateException.class);
-assertThat(workflow.stage()).isEqualTo("WAITING_FOR_REVIEW");   // state untouched
-// no UPDATE_ACCEPTED / UPDATE_COMPLETED event exists
-```
-
-Detail we observed: a rejected update still causes a **workflow task** to run (the validator is
-workflow code), so you may see an extra empty `WorkflowTask{Scheduled,Started,Completed}` triplet.
-But there is no `UpdateAccepted` and no state change. Validation errors therefore do not bloat the
-history with bad input — a real advantage over doing validation *inside* a signal handler, where the
-signal is recorded whether or not you act on it.
-
-**After the end.** `updateAfterTheWorkflowFinishedIsRefused` : once the workflow has completed,
-`approve("bob")` throws. For "only one approval ever", either the validator checks state while the
-workflow is still open (`approvedBy != null`) or you let the finished workflow reject the late update.
-Think about which race you want: two reviewers approving at once is decided by the *order* the
-updates reach the workflow.
-
-### The timeout path
-
-`ifNobodyApprovesTheTimerWins`: no signal, no update; `Workflow.await(Duration.ofDays(7), ...)`
-returns false and the workflow ends with `EXPIRED`. State, wait, deadline: the same pattern as
-session 7.
-
-## 4. Choosing — a decision procedure
-
-```
-Does the caller need a result back?
-├─ no  ─▶ Must it change workflow state or trigger work?
-│         ├─ yes ─▶ SIGNAL            "evidence arrived", "customer cancelled"
-│         └─ no  ─▶ (nothing to send; maybe log elsewhere)
-└─ yes ─▶ Does it change state?
-          ├─ no  ─▶ QUERY             "which stage?", "how many evidence items?"
-          └─ yes ─▶ UPDATE            "approve and return the new state", "add evidence and return count"
-```
-
-The three scenarios of the final check:
-
-| Scenario | Choice | Why |
-|---|---|---|
-| Customer adds evidence | **Signal** | Fire-and-forget input; must be durable and replayed; no answer needed. (Use an update if the UI must show "accepted, 3 items now".) |
-| Show dispute status | **Query** | Read-only; no history cost; works even after the workflow closed. Caveat: needs a worker; for dashboards at scale, project state into a read model (search attributes, a DB). |
-| Approve and get the new state | **Update** | State change *and* synchronous answer, with validation. A signal would not return the result; a signal + query would be racy. |
-
-### Why not "signal then query"?
-
-```java
-workflow.approve();          // signal
-String stage = workflow.stage();   // query immediately
-```
-
-The signal returns when the server *accepted* it, not when the workflow *processed* it. The query
-may run before the workflow handled the signal and return the old state. The update closes that gap:
-it returns after handling.
-
-### Signal-with-start
-
-A client that wants "start the workflow if it does not exist, otherwise signal it" uses
-**signal-with-start** — atomic, race-free. Common for "add evidence to dispute d-17; create the
-workflow if this is the first message". Mention it in your notes; module 3.1 uses it for event
-triggers.
-
-> **Other engines.** BPMN: signals/messages correlate to a waiting catch event by a correlation key
-> ("message events"); queries are mostly API reads against the engine DB (Operate/Tasklist);
-> there is no direct update equivalent — a user task completion that returns data comes closest.
-> Step Functions: `SendTaskSuccess` with a task token for callbacks. The idea of "message the
-> running instance" exists everywhere; request–response semantics is the part that differs.
-
-## 5. Handler pitfalls
-
-1. **Handlers run on the workflow thread** — they obey determinism. No I/O inside a signal handler;
-   set a field and let the main flow act on it.
-2. **Signals before the main method gets to its `await`.** A signal can arrive before `run` reaches
-   the code that reads the field. That is fine if handlers only set state; it is wrong if
-   `run` initialises the state *after* the signal arrives (overwriting it). Initialise fields at
-   declaration, not at the start of `run`.
-3. **Unbounded signal growth.** Each signal adds an event. A workflow that receives thousands of
-   signals needs continue-as-new (session 9).
-4. **Mutable state escaping from queries.** Return copies/immutable values; do not return your internal
-   mutable list.
-5. **Using queries as a database.** They run workflow code each time; expensive at scale, and
-   unavailable without workers. Publish state outward for heavy read use.
+Note the setup method: it polls `stage()` until the workflow has run its first task, because a query
+fails before that.
 
 ## Exercises
 
-1. **Extend the lab.** Add a signal `reject(String reason)` and an update `reject` variant that
-   returns the final stage. Write tests proving: (a) the signal is recorded, (b) a second
-   `approve` after `reject` is rejected by the validator, (c) `stage()` shows `REJECTED`.
-2. **Race it.** Write a test where a signal and the 7-day timer compete: use `env.sleep` so the
-   signal arrives exactly at the deadline minus 1 s, then plus 1 s. Which wins in each case?
-3. **Idempotent signal.** Make `addEvidence(String evidenceId, String note)` ignore duplicate IDs
-   (state: a `Map`). Send the same evidence twice and assert `evidenceCount() == 1`. Why does the
-   map need a deterministic iteration order if you later loop over it to issue activities?
-4. **Decide.** Choose signal, query or update and justify in one line each:
-   - Operator pauses a refund workflow for investigation.
-   - A UI shows the progress bar for a payout batch.
-   - A customer-service agent changes the refund amount and needs the recalculated fee back.
-   - The PSP webhook says "refund settled".
-   - A compliance job checks whether the dispute is still open.
-5. **Failure modes.** A client sends a signal and the HTTP request times out. What do you do? What
-   if the signal handler is not idempotent? What if the workflow has already completed?
+1. Add `reject(String reason)` as an update that returns the final stage. Test that `approve` after
+   `reject` is refused by the validator and that `stage()` shows `REJECTED`.
+2. Make `addEvidence(String evidenceId, String note)` ignore duplicate IDs, and test it. If you later
+   loop over the evidence to call activities, why must the map have a stable iteration order?
+3. Choose signal, query or update: an operator pauses a refund for investigation; a progress bar for
+   a payout batch; an agent changes the refund amount and needs the new fee back; the PSP webhook
+   "refund settled"; a compliance job checks whether a dispute is still open.
 
-## Checkpoint questions
+## Answers
 
-1. Fill the table from memory: returns a value / changes state / recorded in history, for the three.
-2. Why does a rejected update not bloat the history, and what does still appear?
-3. Why is "signal then query" racy?
-4. Which of the three works on a finished workflow?
-5. What must a signal handler not do?
+Interview:
 
-<details>
-<summary>Answers</summary>
+1. The webhook handler sends a signal to the workflow, addressed by workflow ID (often
+   signal-with-start). The server records `WorkflowExecutionSignaled` with the payload; the handler
+   sets state and the workflow continues. Because the webhook may be retried, the handler must be
+   idempotent.
+2. Signal (one-way, recorded, no answer needed); query (read-only, nothing recorded, or a read model
+   at scale); update (changes state and returns the result, with validation).
+3. The signal returns when the server accepted it, not when the workflow processed it; the query can
+   read the state from before.
+4. Retry the signal. The handler must tolerate duplicates, for example by deduplicating on an ID in
+   the payload. If the workflow has completed, the signal fails, and the caller has to handle that
+   case.
+5. A validator rejects before acceptance: no event recorded, no state change, and the caller gets
+   the error synchronously. A signal is recorded whether or not the handler likes it, and the sender
+   never learns it was rejected.
 
-1. Signal: no / yes / yes. Query: yes / no / no. Update: yes / yes / yes (accepted + completed).
-2. The validator rejects before acceptance, so there is no `UpdateAccepted`/`UpdateCompleted`;
-   an empty workflow-task triplet may still appear because the validator runs as workflow code.
-3. The signal returns when accepted, not processed; the query may read old state.
-4. Query only.
-5. No I/O or non-determinism; it only changes state, the main flow acts. It should be fast and
-   tolerate duplicates.
-</details>
+Exercises:
+
+1. In the validator, refuse when the case is already approved or rejected; the handler sets the
+   stage and returns it.
+2. Use a `LinkedHashMap` or a `TreeMap` keyed by evidence ID. Iteration order decides the order of
+   activity commands; an unstable order breaks replay.
+3. Signal (one-way, recorded, survives replay). Query, or a read model if many clients poll.
+   Update (needs the recalculated fee back, validated). Signal, idempotent on the refund ID. Query.

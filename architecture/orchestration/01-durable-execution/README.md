@@ -1,87 +1,76 @@
-# Module 1.1 — The durable execution model (20 h)
+# Module 1.1 — The durable execution model
 
-This is the full course for module 1.1. The short topic list in the [main README](../README.md#11-the-durable-execution-model--20-h)
-says *what* to know; this folder is *how you learn it*: ten sessions of about two hours, each with
-explanation, a worked example, a lab you run, exercises and checkpoint questions.
+Ten short sessions on how Temporal, and durable execution in general, keeps a multi-step money
+process correct when processes die, calls fail and code changes. Each session explains the idea,
+what happens under the hood and what goes wrong in production, then gives interview questions, a
+lab and a few exercises. Answers are at the end of each session.
 
-Do not read it like an article. A session is finished when the lab is green, the exercises are
-done and you can answer the checkpoint questions **without looking**.
-
-## Why this takes 20 hours and not 20 minutes
-
-You can *read* the whole idea in ten minutes: "the engine stores a history, your code is replayed
-from it". Reading it does not give you the thing employers test for. They test whether you can look
-at a broken workflow and say *why* it broke. That skill comes from seeing the history of a real run,
-killing a real worker, replaying a real history against wrong code, and being surprised at least
-once. The labs are built to surprise you in places where intuition is wrong.
+It assumes you know transactions, queues and retries, and have not used a workflow engine.
 
 ## Sessions
 
-| # | Session | Hours | Lab |
-|---|---|---|---|
-| 1 | [The problem: why a plain refund breaks](S01-the-problem.md) | 2 | Lab 1 (test) |
-| 2 | [Workflow vs activity — the split and why it exists](S02-workflow-vs-activity.md) | 2 | run `RefundWorkflow` on the dev server |
-| 3 | [Event history — the source of truth](S03-event-history.md) | 2 | Lab 2a (test) |
-| 4 | [Replay and determinism](S04-replay-and-determinism.md) | 2 | Lab 2b–g (test) |
-| 5 | [Workers, task queues, polling — and a crash](S05-workers-and-the-crash-lab.md) | 2 | Lab 3 (script), Lab 4 (test) |
-| 6 | [Activity failure, timeouts, idempotency](S06-activity-failure-and-idempotency.md) | 2 | Lab 8 (test) |
-| 7 | [Durable timers and long waits](S07-timers.md) | 2 | Lab 5 (test) |
-| 8 | [Signals, queries, updates](S08-signals-queries-updates.md) | 2 | Lab 6 (test) |
-| 9 | [Child workflows and continue-as-new](S09-child-workflows-continue-as-new.md) | 2 | Lab 7 (test) |
-| 10 | [Capstone: build, explain, defend](S10-capstone.md) | 2 | extend `RefundWorkflow` |
+1. [The problem: why a plain refund breaks](S01-the-problem.md)
+2. [Workflow vs activity](S02-workflow-vs-activity.md)
+3. [Event history](S03-event-history.md)
+4. [Replay and determinism](S04-replay-and-determinism.md)
+5. [Workers, task queues and a real crash](S05-workers-and-the-crash-lab.md)
+6. [Activity failure, timeouts, idempotency](S06-activity-failure-and-idempotency.md)
+7. [Durable timers](S07-timers.md)
+8. [Signals, queries, updates](S08-signals-queries-updates.md)
+9. [Child workflows and continue-as-new](S09-child-workflows-continue-as-new.md) (skim)
+10. [Capstone](S10-capstone.md)
 
-A session is one 2-hour block of the 8 h/week plan, so the module is about two and a half weeks
-of calendar time. Do the sessions in order — each uses the previous one.
+Do them in order; each builds on the previous one. Session 9 is a skim: read it, run its lab once.
 
-## Verified with
+## Labs
 
-Everything in the course was run against: Temporal Java SDK 1.35.0, Spring Boot 4.0.1, Java 25,
-Temporal CLI 1.9.1 (dev server 1.32.0). Command output and event numbers in the text come from
-those versions; CLI column layouts and event type names may differ slightly in other versions.
-
-## Setup (once, 30 minutes counted inside session 2)
-
-- Java 25 (the repository enforces it), Maven 3.9+.
-- Temporal CLI: `brew install temporal` or <https://docs.temporal.io/cli>.
-- Check: `temporal --version` and, from this repository, `cd architecture/orchestration/payment-disputes && mvn -q test`.
-  Everything is green before you start. If not, fix that first.
-
-## The labs
-
-All test labs live in
-[`payment-disputes/src/test/java/com/posadskiy/orchestration/payment/lab11/`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/lab11/)
-and need no server (they use Temporal's in-process test server). Run one with:
+Test labs need no server: they run on Temporal's in-process test server. The lab of session N is
+the test class `S0N...Test` in
+[`payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/).
+Run one with:
 
 ```bash
 cd architecture/orchestration/payment-disputes
-mvn -q test -Dtest=Lab02HistoryAndReplayTest
+mvn -q test -Dtest=S04ReplayTest
 ```
 
-Lab 3 uses a real dev server and real processes — see
-[scripts/crash-lab.sh](scripts/crash-lab.sh).
+The same folder holds a few shared pieces: `ThreeStepWorkflow` (the refund cut down to validate,
+reserve, psp), `StepActivities` and `RecordingStepActivities` (activities that remember every
+call), and `Histories` (prints a history as numbered lines, like `temporal workflow show`).
 
-**How to use a lab.** First read the test and *predict* what it will print. Write the prediction in
-your notes. Run it. If you were wrong, that is the valuable moment: find out why before moving on.
-Then change the lab (every session lists "break it" exercises) and predict again.
+Sessions 2, 3 and 7 also use a real dev server. Session 5 has a script,
+[scripts/crash-lab.sh](scripts/crash-lab.sh), that kills a real worker mid-activity.
 
-## Rules of the course
+How to use a lab: read the test, predict what it asserts or prints, run it. Where the prediction
+was wrong, find out why before moving on.
 
-1. Every claim in these sessions was checked by running the code in this repository (Temporal Java
-   SDK 1.35.0, dev server from the Temporal CLI). Where something is documented but was **not**
-   checked here, the text says so.
-2. Examples use refunds and chargebacks because that is the domain of the track. Every idea is
-   engine-neutral in its shape; the "other engines" boxes say where.
-3. Keep `learning-log.md` current: one line per session, and always write down *what surprised you*.
+## Setup
 
-## What you can do after the module
+Java 25, Maven 3.9+, the Temporal CLI (`brew install temporal`). Check with `temporal --version`
+and `mvn -q test` in `payment-disputes`.
 
-The final check from the main README, unchanged:
+Everything here was run against Temporal Java SDK 1.35.0, Spring Boot 4.0.1 and Temporal CLI 1.9.1
+(dev server 1.32.0). Where a statement comes from the documentation and was not measured here, the
+text says so.
 
-- Draw a workflow's event history for a refund that crashed after "reserve funds" and explain line
-  by line what replay does.
-- Say which code may run twice (activities) and which must give the same result each time
-  (workflow).
-- Choose signal vs query vs update for "customer adds evidence", "show dispute status", "approve and
-  get the new state back".
+## Where the interview questions come from
 
-Session 10 turns each of these into a timed exercise.
+Each question is tagged:
+
+- **[guide]** — the techinterview.org Temporal interview guide (2026), the only interview guide
+  found. Its list of what gets asked does not cite sources.
+- **[practice]** — prachub's Temporal practice set (Sep 2026). Written by its author, not taken
+  from reported interviews, but specific and technically sound.
+- **[design]** — hellointerview's Temporal deep dive, a system design article. It notes that
+  design rounds rarely need Temporal internals, and some interviewers will not let you use Temporal
+  at all, because the orchestration is the thing they want you to design.
+- **[core]** — not in those sources. Basics any interviewer who probes workflow engines can ask;
+  treat them as practice.
+
+None of the sources covers child workflows, continue-as-new, queries or updates in depth.
+
+## After the module
+
+You can draw the history of a refund whose worker died inside the PSP call and explain what replay
+does; say which code may run twice and which must be deterministic; choose signal, query or update
+for an interaction; and answer the session 10 questions without notes.

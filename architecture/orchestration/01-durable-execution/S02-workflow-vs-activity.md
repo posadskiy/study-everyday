@@ -1,245 +1,185 @@
-# Session 2 — Workflow vs activity: the split and why it exists (2 h)
+# Session 2 — Workflow vs activity
 
-| Block | Time | What |
-|---|---|---|
-| Setup | 30 min | Install tools, run the existing tests, start the dev server |
-| Read | 35 min | Sections 1–4 |
-| Lab | 25 min | Run `RefundWorkflow` for real, read the result |
-| Think | 20 min | Exercises |
-| Check | 10 min | Checkpoint questions |
+Temporal splits your program into two kinds of code with opposite rules. This session explains why
+the split exists, using the repository's real `RefundWorkflow`, and runs it on a real server.
 
-**Goal.** Look at the real `RefundWorkflow` and say, for every line, whether it is a *decision* or
-a *side effect* — and why the engine forces you to separate them.
-
-## 1. Setup
+## Setup
 
 ```bash
-temporal --version                                   # CLI installed?
-cd architecture/orchestration/payment-disputes
-mvn -q test                                          # all green? (about 15 s)
-```
-
-Terminal 1 — the server (state is in memory; stopping it forgets everything, which is fine for
-labs):
-
-```bash
+# terminal 1: the server (Web UI on http://localhost:8233)
 temporal server start-dev
-```
 
-Terminal 2 — your worker (the Spring Boot app):
-
-```bash
+# terminal 2: your worker
 cd architecture/orchestration/payment-disputes
 mvn -q spring-boot:run
 ```
 
-Open <http://localhost:8233> — the Temporal Web UI. Leave it open for the whole module. It is the
-window into the engine; you will use it more than your IDE.
+(`./run-local.sh` does both in one terminal.) The dev server keeps state in memory; stopping it
+forgets everything, which is fine for labs.
 
-## 2. Read the real code
+Five words you need now; later sessions go deeper:
+
+- **Server** (terminal 1) stores the state of every workflow and hands out work. It never runs your
+  code.
+- **Worker** (terminal 2) is your process. It connects to the server, polls for work, runs your
+  code and reports results.
+- **Task queue** is a named list of work on the server that workers poll. Ours is
+  `refund-task-queue`.
+- **Event history** is the server's append-only log of one workflow execution (session 3).
+- **Workflow ID** names an execution, e.g. `refund-s2-1`. Each start under an ID is a run, with its
+  own run ID.
+
+## The code
 
 [`RefundWorkflowImpl`](../payment-disputes/src/main/java/com/posadskiy/orchestration/payment/refund/RefundWorkflowImpl.java):
 
 ```java
-@WorkflowImpl(taskQueues = RefundWorkflowImpl.TASK_QUEUE)
-public class RefundWorkflowImpl implements RefundWorkflow {
+private final RefundActivities activities =
+    Workflow.newActivityStub(RefundActivities.class,
+        ActivityOptions.newBuilder()
+            .setStartToCloseTimeout(Duration.ofSeconds(30))
+            .setRetryOptions(RetryOptions.newBuilder()
+                .setMaximumAttempts(5)
+                .setInitialInterval(Duration.ofMillis(200))
+                .setBackoffCoefficient(2.0)
+                .build())
+            .build());
 
-    private final RefundActivities activities = Workflow.newActivityStub(
-            RefundActivities.class,
-            ActivityOptions.newBuilder()
-                    .setStartToCloseTimeout(Duration.ofSeconds(30))
-                    .setRetryOptions(RetryOptions.newBuilder()
-                            .setMaximumAttempts(5)
-                            .setInitialInterval(Duration.ofMillis(200))
-                            .setBackoffCoefficient(2.0)
-                            .build())
-                    .build());
-
-    @Override
-    public RefundResult process(RefundRequest request) {
-        activities.validate(request);
-        String reservationId = activities.reserveFunds(request);
-        String pspReference = activities.submitToPsp(request, reservationId);
-        activities.postLedger(request, pspReference);
-        activities.notifyCustomer(request, pspReference);
-        return new RefundResult(request.refundId(), RefundResult.RefundStatus.COMPLETED, pspReference);
-    }
+public RefundResult process(RefundRequest request) {
+    activities.validate(request);
+    String reservationId = activities.reserveFunds(request);
+    String pspRef = activities.submitToPsp(request, reservationId);
+    activities.postLedger(request, pspRef);
+    activities.notifyCustomer(request, pspRef);
+    return new RefundResult(request.refundId(), COMPLETED, pspRef);
 }
 ```
 
-Read it as a human first. It says: validate, reserve, call the PSP, post the ledger, notify,
-return. Almost exactly the five steps from session 1. **That is the point of durable execution:
-the code reads like the naive version, but survives crashes.**
+It reads like the naive refund from session 1, and that is the point: the code stays ordinary, and
+the engine makes it survive crashes.
 
-Now read it as an engineer, asking four questions.
+`activities` is not your implementation. It is a proxy. Calling `activities.validate(request)` does
+not run `validate`; it tells the SDK "schedule activity Validate with this argument". The server
+puts that on a task queue, some worker runs the real method, and the result comes back. The
+workflow code only looks like it made a method call.
 
-**Q1. What is `activities`?** Not the real implementation. `Workflow.newActivityStub` returns a
-*proxy*. Calling `activities.validate(request)` does **not** run `validate`. It tells the SDK
-"I want activity `Validate` to run with this argument". The SDK records that request in the event
-history, the server puts it on a task queue, a worker somewhere runs the real method, and the result
-comes back through the history. Your workflow code simply *looks* like it made a method call.
+`ActivityOptions` is the contract for how the engine handles each call: one attempt may take 30 s,
+at most 5 attempts, waits of 200, 400, 800, 1600 ms between them. The retrying is done by the
+engine, not by a loop in your code. Session 6 covers how to choose these numbers.
 
-**Q2. Where does the workflow code run?** On a worker, inside a sandboxed workflow thread. The
-workflow code never runs "on the server".
+## Why there are two kinds of code
 
-**Q3. Where do the activities run?** On a worker too — possibly a different one, possibly on
-another machine, possibly a different language. In this repository both live in one Spring Boot app,
-but that is a deployment choice, not part of the model.
+After a crash the engine must rebuild the workflow's in-memory state on another machine. It does
+not snapshot memory. It re-runs your workflow code from the start and feeds every call the result
+that was recorded the first time. That only works if the workflow code is a pure function of its
+input and those recorded results. So the program is split:
 
-**Q4. What do the `ActivityOptions` mean?** They are the *contract* for how the engine babysits each
-call: how long one attempt may run (`startToCloseTimeout` 30 s), how many attempts (5), how long
-before the second attempt (200 ms), and the growth factor (x2: 200 ms, 400 ms, 800 ms, 1.6 s).
-Session 6 goes deep. Notice they are options on the *call*, not code you wrote — the engine does the
-retrying, not a `for` loop of yours.
+- **Workflow code** makes decisions: order of steps, branches, waiting. It may run many times (every
+  replay), so it must be **deterministic**: same input and same recorded results, same behaviour.
+  No I/O, no clock, no random, no threads, except through `Workflow.*` APIs that record the value.
+- **Activity code** touches the world: HTTP calls, database writes, e-mails. Its result is recorded
+  once and replayed afterwards. An activity can run more than once (retries, crashes), so it must
+  be **idempotent**: running it twice has the same effect as once.
 
-## 3. The split
+Workflow deterministic, activity idempotent. Nearly every bug in this module breaks one of the two.
 
-| | Workflow | Activity |
-|---|---|---|
-| What it is | The **plan**: order, decisions, waiting | One **action** on the outside world |
-| Example | "Reserve, then PSP, then ledger; if X wait 7 days" | "POST /refunds to the PSP", "INSERT ledger row" |
-| May do I/O? | **No** — not directly | **Yes** — that is its job |
-| May read the clock / random? | Only via `Workflow.currentTimeMillis()` / `Workflow.randomUUID()` / `Workflow.newRandom()` | Freely |
-| Runs how often? | **Many times** — re-executed on every replay | Once per *attempt*; possibly several attempts |
-| Fails by | Throwing a business exception (rare, deliberate) | Throwing; the engine retries per policy |
-| Persisted as | Its *decisions*, in the history | Its *result* (or failure), in the history |
-| Must be | **Deterministic** | **Idempotent** (as far as possible) |
+A quick test for any line of workflow code: if it ran twice, an hour apart, could the answer differ
+or a second effect happen? `Instant.now()`, `UUID.randomUUID()`, a REST call, reading a feature
+flag: yes, so they go into an activity or a `Workflow.*` equivalent (`Workflow.currentTimeMillis()`,
+`Workflow.randomUUID()`). `if (amount > 10_000)`: no, it belongs in the workflow.
 
-Memorise the last row: **workflow = deterministic, activity = idempotent.** Nearly every bug in this
-module is a violation of one of these two words.
+## Under the hood
 
-### Why the split exists
+The workflow code runs on your worker, in a thread the SDK controls, never on the server. The
+server stores the history and moves tasks between queues. In this repository the workflow and the
+activities run in one Spring Boot app, but that is a deployment choice: activities can run on other
+machines, in another language, behind their own task queue.
 
-Imagine the engine's job: after a crash, rebuild your process's exact state. There are two
-strategies:
+`RefundActivitiesImpl` is a plain Spring bean. Its `submitToPsp` keys the fake PSP by `refundId`, a
+toy idempotency key. The map lives in the JVM, so a second worker knows nothing about it. Session 5
+exploits that weakness.
 
-1. **Snapshot** the whole memory (heap, stack, threads) periodically. Heavy, language specific,
-   and can never be right between snapshots.
-2. **Re-run the code**, feeding it the recorded results of everything non-deterministic. If the code
-   is a pure function of "its input plus those results", re-running gives back the identical state.
+## In production
 
-Temporal does (2). It only works if the workflow code is *a pure function of its recorded inputs*.
-So the engine must split the program into:
+- Non-deterministic code in a workflow works fine until the first replay, usually the next deploy.
+  A logged `Instant.now()` is harmless; `if (Instant.now().getHour() > 17)` sends a replay down the
+  other branch (session 4).
+- Activity granularity is a design choice. One activity should be one atomic unit of the system it
+  calls: a ledger posting with three rows is one activity with one database transaction, not three
+  activities that can stop between rows.
+- Every activity argument and result is stored in the history. Pass IDs, not documents.
 
-- the **pure part** (decisions) — re-runnable at will -> *workflow*
-- the **impure part** (anything that touches the world, and therefore can give a different answer
-  each time) -> *activity*, whose answer is recorded once and replayed forever.
+## Interview questions
 
-Read that again; the whole module is a footnote to it. An activity is a **recorded
-non-determinism**. The workflow reads "what happened last time" from the history instead of asking
-the world again.
+1. [guide] Where do side effects go in a durable workflow, and why?
+2. [design] When would you not use Temporal for a background job?
+3. [core] What is the object `Workflow.newActivityStub` returns, and what does calling it do?
+4. [core] Where do workflow code and activity code run? Does the server run either?
 
-### Rule of thumb for any line of code
+## Lab
 
-Ask: *if I ran this line twice, an hour apart, could the answer differ or a second effect occur?*
-
-- `LocalDate.now()` — answer differs -> not allowed in workflow; use `Workflow.currentTimeMillis()`.
-- `UUID.randomUUID()` — differs -> use `Workflow.randomUUID()`, or generate it in an activity.
-- `restClient.post(...)` — a second effect occurs -> activity.
-- `if (amount > 10_000) {...}` — same answer from the same input -> workflow, fine.
-- Reading a config value or feature flag — can change between runs -> read it in an activity (or
-  pass it in as input) so the *value* is recorded. (Versioning in module 1.4 covers code changes.)
-- `Thread.sleep(...)`, `new Random()`, reading a file, a static mutable counter -> not in workflow.
-
-## 4. Activities in this repository
-
-[`RefundActivitiesImpl`](../payment-disputes/src/main/java/com/posadskiy/orchestration/payment/refund/RefundActivitiesImpl.java)
-is a plain Spring bean. Look at `submitToPsp`:
-
-```java
-return pspByRefundId.computeIfAbsent(request.refundId(), id -> {
-    log.info("submitToPsp refundId={} reservationId={}", id, reservationId);
-    sleep(pspDelay);
-    return "psp-" + UUID.randomUUID();
-});
-```
-
-It keys the "PSP" by `refundId` — a toy version of an *idempotency key*. A real PSP accepts the
-same key twice and returns the same refund. Note the weakness we will exploit in session 5: the map
-lives **in the JVM**, so a different worker process does not know about it. In real life the key goes
-to the PSP, which remembers it for you.
-
-Also note what is *not* in the workflow: no try/catch around the calls, no retry loop. If
-`submitToPsp` throws, the engine retries it. If it keeps failing, the exception surfaces from
-`activities.submitToPsp(...)` into the workflow, wrapped in an `ActivityFailure`. Whether to catch
-it is a business decision (module 1.2/1.3).
-
-## Lab — run a refund on the real server
-
-With the server and worker from section 1 running (Terminal 3):
+With server and worker running, from a third terminal:
 
 ```bash
-temporal workflow start \
-  --type RefundWorkflow \
-  --task-queue refund-task-queue \
-  --workflow-id refund-s2-1 \
-  --input '{"refundId":"r-1","paymentId":"p-1","amountMinor":1999,"currency":"EUR"}'
-
+temporal workflow start --type RefundWorkflow \
+  --task-queue refund-task-queue --workflow-id refund-s2-1 \
+  --input '{"refundId":"r-1","paymentId":"p-1",
+            "amountMinor":1999,"currency":"EUR"}'
 temporal workflow show --workflow-id refund-s2-1
 ```
 
-You should see the worker log lines `validate`, `reserveFunds`, `submitToPsp`, `postLedger`,
-`notifyCustomer` in Terminal 2, and in Terminal 3 the history (next session decodes it) and the
-result `{"pspReference":"psp-...","refundId":"r-1","status":"COMPLETED"}`.
+The worker logs `validate`, `reserveFunds`, `submitToPsp`, `postLedger`, `notifyCustomer`; `show`
+prints the history and the result. In the Web UI open `refund-s2-1`, tab History, and find the
+recorded result of `SubmitToPsp`.
 
-Then in the Web UI: open the workflow `refund-s2-1`, click the **History** tab, switch between
-*Timeline*, *Compact* and *JSON* views. Click on an `ActivityTaskCompleted` event and find the
-recorded result.
+Then predict, and try:
 
-### Prediction questions (write the answer first, then run)
-
-1. Start a second workflow with the **same** `--workflow-id`. What happens? (Try it, once after the
-   first has finished and once while a slow one — session 5's `--refund.psp-delay` — is still
-   running. Measured here: after the first one **completed**, the second start was accepted and
-   created a new run with a new run ID. While one is **running**, the default is to refuse the start
-   (documented). The CLI flags `--id-reuse-policy` and `--id-conflict-policy` change this. Think about
-   which behaviour you want for "start refund r-1": you want *at most one* refund per refund ID.
-   Using the refund ID as the workflow ID is a second layer of idempotency.)
-2. Start a workflow with a *new* ID but the **same** `refundId`. What does `submitToPsp` do? Why is
+1. Start again with the same workflow ID after the first run finished, and once while a run is
+   still going. To keep one going, restart the worker with a slow PSP step:
+   `mvn -q spring-boot:run -Dspring-boot.run.arguments=--refund.psp-delay=PT30S`.
+2. Start with a new workflow ID but the same `refundId`. What does `submitToPsp` do, and why is
    that not enough protection in production?
-3. Stop the worker (Ctrl+C), start another workflow, look at it in the UI. What state is it in? Start
-   the worker again. (Session 5 explains; predict now.)
+3. Stop the worker, start a workflow, look at it in the UI, start the worker again.
 
 ## Exercises
 
-1. **Classify.** For each, say *workflow* or *activity* and why:
-   - Compute `fee = amount * 0.029 + 30` for a refund
-   - Look up the merchant's refund policy in a database
-   - Send a Slack message when a refund exceeds 5 000 EUR
-   - Decide to skip the notification when the customer has opted out (the opt-out *value* came from
-     an earlier activity)
-   - Generate a refund ID
-2. **Wrong on purpose.** In a scratch copy of `RefundWorkflowImpl.process`, add
-   `log.info("started at {}", java.time.Instant.now())` and run the workflow. It works. Why is that
-   still a bad habit? (You will prove it in session 4, where a non-deterministic *decision* breaks
-   replay. A log line is mostly harmless, but `if (Instant.now().getHour() > 17)` is not.)
-3. **Move a step.** Merge `validate` and `reserveFunds` into one activity `validateAndReserve`. What
-   did you gain (fewer round trips, atomic in one DB transaction)? What did you lose (visibility of
-   which one failed; independent retry)? When would you choose each?
-4. **Granularity.** `postLedger` writes several rows (debit, credit, fee). One activity or three?
-   Think about what a crash between the first and second row means. (Answer sketch: one activity
-   that writes all rows in one DB transaction — activities should be *atomic units of the local
-   system*.)
+1. Merge `validate` and `reserveFunds` into one activity `validateAndReserve`. What do you gain and
+   lose? When would you choose each?
+2. `postLedger` writes a debit, a credit and a fee row. One activity or three? What does a crash
+   between the first and second row mean?
 
-## Checkpoint questions
+## Answers
 
-1. What is the object returned by `Workflow.newActivityStub` and what does calling a method on it do?
-2. Give the one-word property of workflows and the one-word property of activities.
-3. Why can workflow code not call a REST API directly?
-4. Where do workflow code and activity code run, and does the server ever run them?
-5. State the "run it twice an hour apart" rule and apply it to `Instant.now()`.
+Interview:
 
-<details>
-<summary>Answers</summary>
+1. In activities. Workflow code is re-executed on every replay, so a side effect there would repeat,
+   and a value read from the world could differ and change the workflow's decisions. An activity's
+   result is recorded once and replayed from the history.
+2. A simple fire-and-forget job with no multi-step state (a queue such as SQS is enough), or
+   streaming (Kafka). Temporal earns its cost when a process has several steps, waits, retries and
+   must survive crashes.
+3. A proxy. A call records a request to schedule that activity and blocks until the result is in
+   the history.
+4. Both on your workers. The server stores histories and queues tasks and never executes your code.
 
-1. A proxy. Calling a method does not execute the activity: it records a request to schedule that
-   activity in the history and waits for the result recorded there.
-2. Workflow: deterministic. Activity: idempotent.
-3. The workflow is re-executed on replay; a direct call would repeat the HTTP request each time,
-   and might return different data, breaking determinism. The call belongs in an activity, whose
-   result is recorded once.
-4. Both run on your workers. The server only stores history and queues tasks; it never executes
-   your code.
-5. If running the line twice, an hour apart, could give a different answer or repeat an effect, it
-   does not belong in a workflow. `Instant.now()` differs, so use `Workflow.currentTimeMillis()`.
-</details>
+Lab: (1) after the first run completed, the same ID started a new run; while a run is open, the
+start is refused by default (`--id-reuse-policy` and `--id-conflict-policy` change this). Using the
+refund ID as workflow ID gives at most one running refund per ID. (2) It returns the stored PSP
+reference without calling again, but only in this JVM; another worker would call the PSP again. A
+real PSP must deduplicate on a key it stores. (3) The workflow stays Running with its first task
+waiting in the queue, and continues when the worker comes back (session 5).
+
+Exercises:
+
+1. Merging gives one round trip and, if both steps hit the same database, one transaction. That
+   closes the race where validation passes and the account changes before the reservation. You
+   lose a separate retry policy and timeout per step and a separate entry in the history, and
+   every retry re-runs validation. A common middle ground keeps a cheap `validate` for early,
+   clear rejections and makes `reserveFunds` guard itself with a conditional update
+   (`... WHERE status = 'ACTIVE' AND available >= :amount`). Separate activities make sense when
+   validation calls another system (fraud, KYC) or is expensive.
+2. One activity, one database transaction: a crash between rows rolls everything back and the retry
+   starts clean. Three activities leave an unbalanced ledger visible to readers until the retry, and
+   need compensation if the workflow is cancelled in between. Also write an idempotency key (for
+   example a unique ledger transaction ID) in the same transaction: if the worker dies after the
+   commit but before reporting success, the retry must detect the posting, not post it twice.

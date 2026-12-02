@@ -1,21 +1,11 @@
-# Session 4 — Replay and determinism (2 h)
+# Session 4 — Replay and determinism
 
-| Block | Time | What |
-|---|---|---|
-| Read | 35 min | Sections 1–3 |
-| Lab 2b–d | 35 min | The seven tests in `Lab02HistoryAndReplayTest` |
-| Read | 15 min | Sections 4–5 |
-| Do | 25 min | Exercises |
-| Check | 10 min | Checkpoint questions |
+What a worker does with a history it has never seen, why that forces determinism on workflow code,
+which code changes the SDK catches, and the one it silently lets through.
 
-**Goal.** Explain precisely what happens when a worker restarts, predict whether a code change will
-break running workflows, and know the one weakness of the safety net.
+## Replay
 
-This is the hardest session of the module. Slow down; do the lab even if the text seems clear.
-
-## 1. Replay, step by step
-
-Take the three-step workflow from Lab 2:
+Take the three-step workflow:
 
 ```java
 public String run(String refundId) {
@@ -26,120 +16,69 @@ public String run(String refundId) {
 }
 ```
 
-Suppose the history says the first two activities are **completed** and the third has been
-**scheduled but not started** (the worker died). A new worker gets a workflow task and has no memory
-of this execution. It does this:
+The history says validate and reserve completed, psp was scheduled, and then the worker died. A new
+worker gets the next workflow task with the full history and nothing in memory. It runs `run()`
+from the first line. At `step("validate")` the SDK sees the history already has this activity
+scheduled and completed, so it returns the recorded result immediately, with no call. Same for
+reserve. At `step("psp")` the history has the request but no result, so the code blocks and waits
+for it, exactly where the first worker was.
 
-```
-Worker (replaying)                                History
-────────────────────────────────────────────────  ───────────────────────────────
-start run(), refundId = "ref-1"                   input from event 1
-call activities.step("validate")
-   SDK: what does the history say for the         5 ActivityTaskScheduled(Step)
-        1st command? -> Step, scheduled           7 ActivityTaskCompleted -> result
-   return recorded result immediately (no call!)
-call activities.step("reserve")
-   SDK: 2nd command -> Step, completed            11/13 ...
-   return recorded result immediately
-call activities.step("psp")
-   SDK: 3rd command -> Step, scheduled,           17 ActivityTaskScheduled
-        no result yet                             (history ends)
-   -> nothing more to replay: block, wait for the activity
-```
+There are two phases and the code cannot tell them apart. While its calls match events already in
+the history, results come from the history: no I/O, no side effects. At the first command that is
+not in the history yet, execution is live and new commands go to the server.
 
-Two phases, one piece of code:
+So workflow code runs many times per execution; activities run once per attempt.
 
-1. **Replaying** — while the code's calls match events already in the history, results are served
-   from the history. Fast, no I/O, no side effects.
-2. **Live** — at the first command not yet in the history, execution continues for real: new
-   commands are sent to the server.
+Replay from the first event is the expensive path. A worker keeps executions it has worked on in a
+cache, and the server sends the next task of an execution to the same worker through a per-worker
+"sticky" queue, with only the new events. Full replay happens when the cache is cold: after a
+restart or deploy, after cache eviction, or when another worker takes over (session 5).
 
-The workflow code **does not know** which phase it is in. It cannot, and must not, be able to tell.
-That is why it must be deterministic.
+## The determinism contract
 
-### What it costs
+Given the same input and the same recorded results, the workflow must issue the same commands in
+the same order. It does not have to produce the same log lines or local variables, only the same
+command sequence.
 
-- Workflow code runs **more than once** per execution. Anything it does that is not "pure
-  computation plus SDK calls" happens again each time.
-- The *activities* do not re-run (their results are in the history). This is how "finished steps are
-  not repeated".
-- To avoid replaying from event 1 on every task, workers keep a **cache** of live executions and
-  receive follow-up tasks on a per-worker **sticky queue** (session 5). Replay from scratch happens
-  when the cache is cold: after a worker restart, a deploy, eviction, a worker death, or a first
-  contact with an execution.
+What breaks it:
 
-Lab 2b proves "code reruns, activities do not":
+- Wall clock and randomness: `Instant.now()`, `System.currentTimeMillis()`, `UUID.randomUUID()`,
+  `new Random()`. Use `Workflow.currentTimeMillis()`, `Workflow.randomUUID()`,
+  `Workflow.newRandom()`, which record the value.
+- I/O: HTTP, database, files, reading config or feature flags. Put it in an activity so the value
+  is recorded.
+- Threads and real waiting: `Thread.sleep`, `new Thread`, executors, `CompletableFuture`. Use
+  `Workflow.sleep` (a durable timer, session 7) and `Async.function`, which runs a call in parallel
+  and returns a `Promise`, the SDK's deterministic future (session 9).
+- Iteration order that is not stable: issuing commands while iterating a `HashMap` or `HashSet`.
+  Use sorted or insertion-ordered collections.
+- Static mutable state shared between executions.
+- Changing the code while executions are open. This is the one you will actually hit: every deploy
+  that changes the command sequence. Module 1.4 is about it.
 
-```java
-WorkflowReplayer.replayWorkflowExecution(history, ThreeStepWorkflow.Impl.class);
+Fine: loops and branches over input and activity results, local computation, `Workflow.*` APIs,
+`Workflow.getLogger()` (it does not repeat log lines during replay).
 
-assertThat(activities.calls).hasSize(activityCallsBefore);        // no activity ran again
-assertThat(ThreeStepWorkflow.BODY_RUNS.get()).isGreaterThan(bodyRunsBefore); // the code did
-```
+Java cannot enforce any of this at compile time. The TypeScript SDK runs workflows in a sandbox that
+replaces the clock and randomness; the Python SDK has a partial sandbox; in Java it is discipline
+plus replay tests.
 
-(`BODY_RUNS` is a static counter, which in real workflow code would be a determinism bug; here it is
-only a read-only probe.)
+## How the SDK detects a violation
 
-## 2. Determinism: the contract
+During replay the SDK compares each command the code produces with the next event in the history.
+If the code asks for something the history does not have at that position (a different activity
+type, a timer instead of an activity, completion instead of a third step), it throws a
+non-determinism error with code `TMPRL1100`, naming the event number and the command type. That is
+enough to find the line without a debugger.
 
-> Given the same input and the same recorded results, the workflow code must issue the **same
-> sequence of commands**, every time.
+On a real server this does not fail the workflow by default. The workflow task fails and is retried
+again and again, and the workflow sits stuck until you deploy code that matches its history. The
+data is safe; the process is paused.
 
-Not "same output". Same *commands*, in the same order. If the code on replay asks for something the
-history does not contain at that position, the SDK throws a **non-deterministic error** and the
-execution is stuck until you fix it.
+## The blind spot: arguments are not compared
 
-Things that break the contract:
-
-| Violation | Why it breaks |
-|---|---|
-| `Instant.now()`, `System.currentTimeMillis()` | The time differs on replay, so a branch like `if (now.isAfter(deadline))` goes the other way. Use `Workflow.currentTimeMillis()`. |
-| `UUID.randomUUID()`, `new Random()` | A different ID on replay; if it flows into an activity argument or a branch, it diverges. Use `Workflow.randomUUID()` / `Workflow.newRandom()`. |
-| Direct HTTP / DB / file read | Different answer; possible repeated side effect. Use an activity. |
-| `Thread.sleep`, `new Thread`, `ExecutorService`, `CompletableFuture.supplyAsync` | Real threads escape the engine's scheduler. Use `Workflow.sleep`, `Async.function`, `Promise`. |
-| Iterating a `HashMap`/`HashSet` and issuing commands | Iteration order is not guaranteed stable across JVMs/runs for some key types. Use sorted or insertion-ordered collections. |
-| Static mutable state, singletons shared between executions | Executions interfere; state differs between replays. |
-| `if (featureFlag.isEnabled())` read in workflow | The flag may change between first run and replay. Read in an activity so the value is recorded. |
-| **Changing the code** while executions are open | The new code issues different commands than the old history contains. This is the big one — module 1.4. |
-
-Things that are *fine*: loops, `if`s over inputs and activity results, local variables, pure
-computation, logging (use `Workflow.getLogger`, which suppresses duplicates on replay), calling
-`Workflow.*` APIs, activity stubs, child workflow stubs, `Workflow.await`.
-
-> **Why not just forbid I/O in the type system?** The Java SDK cannot. Some other SDKs run workflow
-> code in a sandbox that intercepts clocks and randomness (TypeScript, Python partly). In Java the
-> discipline is on you, plus replay tests.
-
-## 3. How the SDK detects a violation
-
-Lab 2c replays the recorded history against code that calls a **different activity** in second
-position:
-
-```java
-activities.step("validate");
-activities.audit("reserve");   // history says the 2nd command was Step, not Audit
-activities.step("psp");
-```
-
-Result:
-
-```
-RuntimeException ... NonDeterministicException ... doesn't match event ...
-```
-
-The replayer compares each command the code produces with the next event of the history. On the
-second command it finds `Audit` where the history has `Step` — mismatch — error. Note two details we
-saw:
-
-- The error is **wrapped** — the SDK throws a `RuntimeException` whose message mentions
-  `NonDeterministicException`. When you assert in tests, check the message.
-- On a live server a non-deterministic error does **not** fail the workflow by default; the workflow
-  task fails and is retried forever, and the workflow sits "stuck" until you deploy fixed code. Your
-  data is safe; your process is paused. (Operating workflows, module 3.2.)
-
-### The blind spot: arguments are not compared
-
-Lab 2d is the most important five lines of this session:
+The SDK compares command type and activity type, not arguments. Swap two calls of the same activity
+type:
 
 ```java
 activities.step("validate");
@@ -147,125 +86,116 @@ activities.step("psp");        // was "reserve"
 activities.step("reserve");    // was "psp"
 ```
 
-It **does not fail**. The SDK compared the command *type* (`Step` -> `Step` -> `Step`) and the
-activity *name* and found nothing wrong. The recorded results — which belong to the old
-"reserve"/"psp" calls — are now handed to the swapped calls. **The workflow silently continues with
-the wrong data.**
+Replay passes. The recorded results are handed out in history order, so the `step("psp")` call gets
+the result that belonged to reserve. The workflow continues with wrong data and nothing fails.
 
-Rule: the replay safety net checks the *shape* of the command sequence, not the *meaning* of the
-arguments. Therefore:
+Two lessons. Give different operations different activity methods (`reserveFunds`,
+`submitToPsp`); then a swap changes the activity type and is caught. The lab's generic
+`step(String)` is the anti-pattern on purpose. And treat any reordering of calls as a breaking
+change, even when replay passes.
 
-- Treat any change in the order of calls, even between the same activity type, as breaking.
-- Use **different activity methods** for different operations (`reserveFunds`, `submitToPsp`), not one
-  generic `step(String)` — then a swap *is* caught. The real `RefundActivities` interface does this
-  correctly; the lab's `StepActivities.step(String)` is deliberately the anti-pattern.
-- Do not rely on replay tests to find argument-level bugs. Write explicit assertions in normal tests.
+## In production
 
-## 4. A replay test belongs in CI
+- **Every deploy is a replay test you did not run.** A rolling deploy restarts workers, caches go
+  cold, and every open execution is replayed against the new code. A change in command order strands
+  all of them at once.
+- **Replay tests in CI.** Export histories of real executions (`temporal workflow show --output
+  json`), commit them, and replay them against new code on every build with `WorkflowReplayer`. It
+  is the cheapest defence against deploy incidents. Module 1.4 builds it.
+- **A fresh-run test proves nothing about running workflows.** New code passes all its unit tests
+  and still breaks every execution started under the old code.
+- **Not every change is breaking.** Changing an activity's implementation, a log line, or code
+  after the last point any open execution has reached is safe. Changing the order, number or type
+  of commands before that point is not.
+- **Long histories make replay slow**, and replay happens after every deploy (session 9).
 
-`WorkflowReplayer` runs the *current* code against *recorded* histories. That means you can protect
-yourself before a deploy:
+## Interview questions
 
-```java
-// pseudo-CI step
-WorkflowExecutionHistory history = WorkflowExecutionHistory.fromJson(Files.readString(path));
-WorkflowReplayer.replayWorkflowExecution(history, RefundWorkflowImpl.class);
-```
+1. [guide] Which values can workflow code not read directly, and why? (The guide names wall-clock
+   time, random numbers and map iteration order.)
+2. [practice] A worker lost its memory after an activity completed. How does another worker
+   continue without charging the customer again?
+3. [practice] Version A charges immediately. Version B waits one second, then charges. Both pass
+   tests when started fresh. Is the deploy safe?
+4. [practice] A teammate says that after a non-determinism error the workflow "starts over until it
+   works". What actually happens?
+5. [core] What does the replayer compare, and what does it not compare?
 
-Where do histories come from? Export from the UI/CLI (`temporal workflow show --output json`) for
-representative executions, commit them to `src/test/resources/histories/`, replay all of them on
-every build. Module 1.4 builds this properly: it is the single best defence against deploy-time
-incidents, and it is a recurring interview topic.
-
-## 5. Replay and the "second language" of the track
-
-BPMN engines do not replay code. Camunda 8/Zeebe records progress of a **token** along a diagram;
-after a restart it resumes the token from its last recorded position. There is no determinism
-requirement on the *diagram*, but a *change of the diagram* while instances are running has its own
-rules (instance migration). Same problem, different mechanics. Module 3.4/3.5 returns to this; for
-now remember: determinism is Temporal's price for "the workflow is ordinary code".
-
-## Lab 2b–d
+## Lab
 
 ```bash
-mvn -q test -Dtest=Lab02HistoryAndReplayTest
+mvn -q test -Dtest=S04ReplayTest
 ```
 
-Read all four tests. For each, predict pass/fail before running. Then:
+[`S04ReplayTest`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/S04ReplayTest.java)
+runs the original `ThreeStepWorkflow` once and records its history, then replays it with
+`WorkflowReplayer` (the SDK's "act like a fresh worker that gets this history") against one version
+of the code per test. The changed versions are nested classes at the bottom, each with a comment
+saying what changed. Predict pass or fail for each before running:
 
-1. In `DifferentActivityImpl`, change `audit` back to `step`. The test now fails (replay no longer
-   throws). Why? (It is the control group — shows the failure came from your change.)
-2. **Append a step.** `appendingAStepFailsAgainstAFinishedHistory` adds `activities.step("notify")`
-   at the end and replays a history of a *finished* execution. Predict first. It **fails**:
+- `replayRerunsTheWorkflowCodeButNotTheActivities`: the original. A static counter in `run()`
+  shows the code ran again; the activity call list shows no activity did.
+- `replayFailsWhenTheCodeCallsADifferentActivity`: `audit` instead of `step` second.
+- `replayFailsWhenAStepIsAppendedAfterTheRecordedEnd`: a fourth step.
+- `replayFailsWhenTheFirstStepIsRemoved`: no validate.
+- `replayFailsWhenATimerIsInserted`: a one-second sleep after validate.
+- `replayDoesNotNoticeSwappedStepsAndHandsResultsToTheWrongCalls`: reserve and psp swapped.
 
-   ```
-   NonDeterministicException: [TMPRL1100] ... Event 23 of type EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED
-   does not match command type COMMAND_TYPE_SCHEDULE_ACTIVITY_TASK.
-   ```
+Read the expected error messages in the test. The appended step is the surprise: even a step added
+after the end breaks executions that already finished the old sequence, because their history says
+"completed" where the new code says "schedule another activity". Executions that have not reached
+that point would simply run the new step. Module 1.4 handles this with `Workflow.getVersion`.
 
-   The history says "after `psp` the workflow completed"; the new code says "after `psp`, schedule
-   another activity". The surprise to take away: *even adding a step at the end is a breaking
-   change for executions that already got past that point.* (For executions still before it, the
-   new code would simply run the new step — which may or may not be what you want for money. Module
-   1.4 solves this with `Workflow.getVersion`.)
-3. **Remove the first step** (`removingTheFirstStepFails`). The message says the history has
-   `ACTIVITY_TASK_SCHEDULED` at event 17 but the code issued `COMPLETE_WORKFLOW_EXECUTION`: after
-   removing a step, the two-step code reaches `return` while the history still expects a third call.
-   Note which event number the SDK reports; it is the first place where history and code disagree.
-4. **Insert a timer** (`insertingATimerFails`): history has `ActivityTaskScheduled` at event 11 but the
-   code now issues `START_TIMER`. Read the message and the error code `TMPRL1100`; this is the
-   string you will search for in logs during incidents.
-
-Observation for all three: the SDK tells you the **event number** and the **command type** that
-diverged. That is enough to find the offending line without a debugger.
+Then break it: in `CallsADifferentActivity` change `audit` back to `step`. The test fails, because
+replay no longer throws.
 
 ## Exercises
 
-1. **Explain to a colleague.** In five sentences, without the word "magic", explain why a workflow
-   that was running for three days on an old worker continues correctly after that worker is killed.
-   Use: history, replay, activity results, commands.
-2. **Find the bug.** What is wrong with each?
+1. What is wrong with each line, and what is the fix?
+
    ```java
-   // a
-   String id = UUID.randomUUID().toString();
+   String id = UUID.randomUUID().toString();       // a
    activities.submitToPsp(request, id);
-   // b
-   if (LocalTime.now().isBefore(LocalTime.of(17, 0))) activities.notifyNow(request);
-   // c
-   for (String merchant : merchantsByRegion.keySet()) activities.settle(merchant); // HashMap
-   // d
-   boolean eu = configService.isEuMerchant(request.merchantId()); // a REST call
+   if (LocalTime.now().isBefore(LocalTime.of(17, 0)))  // b
+       activities.notifyNow(request);
+   for (String m : merchantsByRegion.keySet())      // c, a HashMap
+       activities.settle(m);
+   boolean eu = configClient.isEuMerchant(id);      // d, a REST call
    ```
-   Give the fix for each (answers: a -> `Workflow.randomUUID()`; b -> `Workflow.currentTimeMillis()`
-   or decide in an activity; c -> sorted keys / `LinkedHashMap` / `TreeMap`; d -> activity).
-3. **Silent corruption.** Construct, in the lab, a change that passes replay but changes behaviour
-   incorrectly (hint: Lab 2d). Then redesign `StepActivities` so the same change is caught.
-4. **What triggers a replay?** List five production events that make a worker replay an execution
-   from event 1. Which one happens on every deploy? (Answer: all of them involve a cold cache; a
-   rolling deploy restarts every worker.)
-5. **Cost thinking.** An execution has 40 000 events. A worker evicts it from cache and receives a
-   signal. What happens? Why is a bound on history size (session 9) not only about limits but also
-   about the cost of replay?
 
-## Checkpoint questions
+2. Redesign `StepActivities` so the swap in the lab is caught by replay.
+3. A deploy adds a fraud check activity between reserve and PSP. 2 000 refunds are open: some before
+   reserve, some waiting on the PSP. What happens to each group?
 
-1. In one sentence, what does replay do and what does it not do?
-2. What does the determinism contract require, exactly?
-3. What does the replayer compare, and what does it not compare?
-4. Name four sources of non-determinism and the SDK-safe replacement of each.
-5. Why do you want a replay test in CI?
+## Answers
 
-<details>
-<summary>Answers</summary>
+Interview:
 
-1. It re-runs the workflow code from the start, feeding recorded results to its calls so it
-   reaches the same state; it does not re-run activities.
-2. Same input + same recorded results -> same sequence of commands in the same order.
-3. The command *type and identity* (activity name, timer, child workflow...) against the recorded
-   events. It does not compare activity *arguments* or the contents of your state.
-4. Time (`Workflow.currentTimeMillis`), randomness (`Workflow.randomUUID`/`newRandom`), I/O
-   (activities), threads (`Async`/`Promise`/`Workflow.sleep`), unstable iteration (ordered
-   collections), feature flags (read via activity).
-5. A deploy that changes the command sequence strands all running executions; replaying real
-   histories against the new code finds that before production does.
-</details>
+1. Wall-clock time, randomness, iteration order of unordered collections, and any I/O. On replay
+   they return different values, the code takes a different branch, and the commands no longer
+   match the history. Use the `Workflow.*` equivalents or an activity, so the value is recorded.
+2. It replays the workflow code from the history. The completed activity's result is served from
+   the history, so the activity is not called again; the workflow continues from the first step
+   that has no result.
+3. No. Old executions that already charged have `ActivityTaskScheduled` (charge) where the new code
+   issues a start-timer command: non-determinism error at that event. Guard the change with
+   versioning (`Workflow.getVersion` in Java, `patched` in other SDKs) so old histories take the
+   old path.
+4. Nothing starts over. The workflow task fails and is retried while the workflow stays open and
+   stuck at that point, with its history intact, until compatible code is deployed (or an operator
+   resets or terminates it).
+5. The type of each command and its identity (activity type, timer, child workflow) against the
+   recorded events, in order. Not activity arguments, not the workflow's local state.
+
+Exercises:
+
+1. (a) Random ID differs on replay: use `Workflow.randomUUID()`, or derive it from the refund ID.
+   (b) Wall clock: use `Workflow.currentTimeMillis()`, or decide in an activity. (c) Unstable order:
+   iterate a sorted copy or a `TreeMap`/`LinkedHashMap`. (d) I/O in workflow code: make it an
+   activity.
+2. One method per operation: `validate`, `reserve`, `submitToPsp`. A swap then changes the activity
+   type at that position and replay fails.
+3. Refunds that have not reached reserve yet run the new code including the fraud check. Refunds
+   past reserve replay into a command mismatch (the history has the PSP activity where the new code
+   schedules the fraud check) and get stuck with a non-determinism error. Fix with
+   `Workflow.getVersion`, so executions started before the change skip the check.
