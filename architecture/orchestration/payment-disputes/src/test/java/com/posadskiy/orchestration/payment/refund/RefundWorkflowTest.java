@@ -33,7 +33,7 @@ class RefundWorkflowTest {
     }
 
     @Test
-    void refundCompletesAndLedgerIsIdempotentOnReplay() {
+    void refundRunsAllFiveStepsAndPostsTheAmountToTheLedgerOnce() {
         RefundRequest request = new RefundRequest("ref-1", "pay-1", 1999L, "EUR");
 
         RefundWorkflow workflow = client.newWorkflowStub(

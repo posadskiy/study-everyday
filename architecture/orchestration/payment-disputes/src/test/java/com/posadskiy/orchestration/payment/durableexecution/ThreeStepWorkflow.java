@@ -1,18 +1,16 @@
-package com.posadskiy.orchestration.payment.lab11;
+package com.posadskiy.orchestration.payment.durableexecution;
 
-import io.temporal.activity.ActivityOptions;
-import io.temporal.workflow.Workflow;
 import io.temporal.workflow.WorkflowInterface;
 import io.temporal.workflow.WorkflowMethod;
 
-import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * A three-step workflow whose body counts how many times it starts executing.
+ * The refund cut down to three activities (validate, reserve, psp). Used in sessions 3, 4 and 5.
  *
- * <p>The static counter is deliberately the kind of thing you must NOT do in real workflow code
- * (lesson 1.4). Here it is a read-only probe: it never influences a decision.
+ * <p>{@link #BODY_RUNS} counts how many times {@code run} starts executing. A static counter is
+ * exactly what real workflow code must NOT have (session 4: it differs between runs). Here it is a
+ * read-only probe for tests and never influences what the workflow does.
  */
 @WorkflowInterface
 public interface ThreeStepWorkflow {
@@ -24,9 +22,7 @@ public interface ThreeStepWorkflow {
 
     class Impl implements ThreeStepWorkflow {
 
-        private final StepActivities activities = Workflow.newActivityStub(
-                StepActivities.class,
-                ActivityOptions.newBuilder().setStartToCloseTimeout(Duration.ofSeconds(10)).build());
+        private final StepActivities activities = StepActivities.newStub();
 
         @Override
         public String run(String refundId) {
