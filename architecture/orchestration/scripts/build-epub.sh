@@ -63,6 +63,18 @@ def rewrite(m, here):
                 code_refs.append(f)
     return text                                        # repository file: keep the words, drop the link
 
+def compact_code(md):
+    # Halve leading indentation inside ``` blocks: a narrow e-reader line wraps less.
+    out, in_code = [], False
+    for line in md.split("\n"):
+        if line.lstrip().startswith("```"):
+            in_code = not in_code
+        elif in_code:
+            body = line.lstrip(" ")
+            line = " " * ((len(line) - len(body)) // 2) + body
+        out.append(line)
+    return "\n".join(out)
+
 for i, ch in enumerate(chapters):
     text = ch.read_text(encoding="utf-8")
     lines = text.split("\n")
@@ -73,6 +85,7 @@ for i, ch in enumerate(chapters):
             break
     text = "\n".join(lines)
     text = link.sub(lambda m: rewrite(m, ch), text)
+    text = compact_code(text)
     (work / f"{i:02d}-{ch.name}").write_text(text + "\n", encoding="utf-8")
 
 if not no_code and code_refs:
@@ -83,7 +96,7 @@ if not no_code and code_refs:
     for f in code_refs:
         rel = f.relative_to(orch)
         out += [f"## {f.name}", "", f"`{rel}`", "", "```java", f.read_text(encoding="utf-8").rstrip(), "```", ""]
-    (work / "99-appendix-code.md").write_text("\n".join(out), encoding="utf-8")
+    (work / "99-appendix-code.md").write_text(compact_code("\n".join(out)), encoding="utf-8")
 
 print(f"{len(chapters)} chapters, {0 if no_code else len(code_refs)} source files in the appendix")
 PY
@@ -95,9 +108,11 @@ h1 { page-break-before: always; font-size: 1.5em; }
 h2 { font-size: 1.25em; margin-top: 1.4em; }
 h3 { font-size: 1.1em; }
 code { font-family: inherit; font-size: 1em; font-style: italic; }
-pre { font-family: "Courier New", Courier, monospace; font-size: 0.75em; line-height: 1.25;
-      white-space: pre-wrap; word-wrap: break-word; margin: 0.6em 0; padding: 0.3em 0.5em;
-      border-left: 2px solid #999; font-style: normal; }
+pre { font-family: "Courier New", Courier, monospace; font-size: 0.65em; line-height: 1.2;
+      white-space: pre-wrap; margin: 0.6em 0; padding: 0.2em 0 0.2em 0.4em;
+      border-left: 2px solid #999; font-style: normal;
+      text-align: left; text-justify: none; word-spacing: 0; letter-spacing: 0;
+      hyphens: none; -webkit-hyphens: none; -epub-hyphens: none; adobe-hyphenate: none; }
 pre code { font-family: inherit; font-size: 1em; font-style: normal; }
 table { border-collapse: collapse; font-size: 0.85em; }
 th, td { border: 1px solid #999; padding: 0.2em 0.4em; vertical-align: top; }
