@@ -5,21 +5,32 @@ how to read one during an incident.
 
 ## What it is
 
-For every workflow execution the server keeps an append-only, ordered list of events. It is not a
-debug log. The workflow object in a worker's memory is a cache that can be rebuilt from this list
-at any time; when memory and history disagree, history wins.
+For every workflow execution, the server keeps an append-only, ordered list of events. It is not a
+debug log. The workflow object in a worker's memory is a cache. It can be rebuilt from this list at
+any time. When memory and history disagree, history wins.
 
-It records everything that influenced the workflow's decisions: its input, every activity result,
-timer firings, incoming messages, results of child workflows, and time or random values taken
-through `Workflow.*`. (Timers, messages and child workflows get their own lessons: 7, 8 and 9.)
+The history records everything that influenced the workflow's decisions:
+
+- its input;
+- every activity result;
+- timer firings;
+- incoming messages;
+- results of child workflows;
+- time and random values taken through `Workflow.*`.
+
+Timers, messages and child workflows get their own lessons: 7, 8 and 9.
 
 ## How a history grows
 
-Each step leaves three records. An activity call becomes `ActivityTaskScheduled` (the request, with
-its input), `ActivityTaskStarted` (a worker picked it up) and `ActivityTaskCompleted` (the result).
-Between steps the workflow code itself runs, which also leaves three records:
-`WorkflowTaskScheduled`, `WorkflowTaskStarted`, `WorkflowTaskCompleted`. The start of the refund
-from lesson 2 looks like this:
+Each step leaves three records. An activity call becomes:
+
+- `ActivityTaskScheduled`: the request, with its input;
+- `ActivityTaskStarted`: a worker picked it up;
+- `ActivityTaskCompleted`: the result.
+
+Between steps, the workflow code itself runs. This also leaves three records:
+`WorkflowTaskScheduled`, `WorkflowTaskStarted`, `WorkflowTaskCompleted`. Here is the start of the
+refund from lesson 2:
 
 ```
  1  WorkflowExecutionStarted   input: the RefundRequest
@@ -37,55 +48,60 @@ from lesson 2 looks like this:
 ## Under the hood
 
 A workflow task is one chance for the workflow code to run. The server schedules one whenever
-something the workflow may care about happens: it started, an activity finished, a timer fired, a
-message arrived. A worker takes the task, runs the code until it blocks again and answers with a
-list of **commands**: "schedule activity SubmitToPsp", "start a timer", "complete the workflow".
-The server turns each command into an **event** and appends it. Commands are what the code asks
-for; events are what got recorded. Replay (lesson 4) compares the two.
+something happens that the workflow may care about: it started, an activity finished, a timer
+fired, a message arrived. A worker takes the task and runs the code until it blocks again. Then it
+answers with a list of **commands**: "schedule activity SubmitToPsp", "start a timer", "complete
+the workflow". The server turns each command into an **event** and appends it. Commands are what
+the code asks for. Events are what got recorded. Replay (lesson 4) compares the two.
 
-An event is a protobuf `HistoryEvent`: a dense `event_id` (1, 2, 3, ...), a time, a type and
-type-specific attributes. Events point at each other by ID: `ActivityTaskCompleted` carries the
-`scheduled_event_id` of its `ActivityTaskScheduled`, which is how the SDK routes a result to the
+An event is a protobuf `HistoryEvent`. It has a dense `event_id` (1, 2, 3, ...), a time, a type and
+attributes for that type. Events point at each other by ID. `ActivityTaskCompleted` carries the
+`scheduled_event_id` of its `ActivityTaskScheduled`. This is how the SDK routes a result to the
 call that asked for it. Arguments and results are `Payload`s: bytes plus metadata such as
-`encoding: json/plain`, produced by the SDK's data converter (Jackson in Java). The server never
-parses them, which is why a payload codec can compress or encrypt them on the client.
+`encoding: json/plain`. The SDK's data converter produces them (Jackson in Java). The server never
+parses them. So a payload codec on the client can compress or encrypt them.
 
-On the server each workflow has two records, written together. The events go into a history table
+On the server, each workflow has two records, written together. The events go into a history table
 (`history_node` in the SQL schema), appended in batches. Next to it is **mutable state**: one row
-per execution in `executions` (with side tables) holding the next event ID, pending activities with
+per execution in `executions`, with side tables. It holds the next event ID, pending activities with
 their attempt and last failure, pending timers and pending children. Mutable state is why retries
 are invisible in the history: they update the pending activity, not the log. A write is a
-conditional update: it commits only if the shard's ownership (`range_id`) and the execution's
-version are still what this host read, so two hosts can never both append. From scratch:
-`events(workflow_id, event_id, type, data, PRIMARY KEY (workflow_id, event_id))` plus a state row,
-and every append is one transaction ending in
-`UPDATE state SET next_event_id = :n + :k WHERE id = :id AND next_event_id = :n`.
+conditional update. It commits only if the shard's owner (`range_id`) and the execution's version
+are still what this host read. So two hosts can never both append. From scratch:
+
+```sql
+events(workflow_id, event_id, type, data, PRIMARY KEY (workflow_id, event_id))
+-- plus one state row per workflow; every append is one transaction that ends with:
+UPDATE state SET next_event_id = :n + :k WHERE id = :id AND next_event_id = :n
+```
 
 ## What is not in the history
 
 - **An attempt that is still running.** `ActivityTaskStarted` is written together with the result,
-  when the attempt ends. While a PSP call is in flight the history ends at `ActivityTaskScheduled`.
-  The running attempt is visible only as a "pending activity" in `temporal workflow describe`.
+  when the attempt ends. While a PSP call is in flight, the history ends at
+  `ActivityTaskScheduled`. You see the running attempt only as a "pending activity" in
+  `temporal workflow describe`.
 - **Failed attempts that were retried.** Two failures and a success leave one Scheduled, one
-  Started, one Completed. The attempt count and last failure live in the pending activity while it
-  retries. You cannot reconstruct retries from the history; you need logs and metrics.
-- **The side effect itself.** The history says the PSP returned reference `psp-ab3b`, never that
-  money moved.
+  Started and one Completed. While the activity retries, the attempt count and the last failure
+  live in the pending activity. You cannot rebuild the retries from the history. You need logs and
+  metrics.
+- **The side effect itself.** The history says the PSP returned reference `psp-ab3b`. It never says
+  that money moved.
 - **Queries.** Read-only questions to a workflow (lesson 8) leave no events.
 
 ## In production
 
-- **Size limits.** The documented defaults: a warning at about 10 K events or 10 MB of history and a
+- **Size limits.** The documented defaults: a warning at about 10 K events or 10 MB of history, a
   hard stop at about 50 K events or 50 MB, and about 2 MB per payload. A workflow that hits the
   hard limit is terminated. Large payloads also make every replay slower.
-- **Privacy.** Inputs and results are stored as readable JSON, visible in the Web UI and kept for
-  the namespace's retention period. Card data or names in activity arguments end up there. Pass
-  IDs, or encrypt payloads with a custom data converter (module 3.2).
-- **Payload shape is a contract.** Running workflows keep the old shape of `RefundRequest`. Renaming
-  a field breaks them (versioning, module 1.4).
+- **Privacy.** Inputs and results are stored as readable JSON. They are visible in the Web UI and
+  kept for the namespace's retention period. Card data or names in activity arguments end up there.
+  Pass IDs, or encrypt payloads with a custom data converter (module 3.2).
+- **Payload shape is a contract.** Running workflows keep the old shape of `RefundRequest`.
+  Renaming a field breaks them (versioning, module 1.4).
 - **Timestamps are a free profiler.** A long gap between `ActivityTaskScheduled` and
-  `ActivityTaskStarted` means the task waited for a worker, or a worker died and the attempt timed
-  out (lesson 5).
+  `ActivityTaskStarted` means one of two things. The task waited for a worker. Or a worker died and
+  the attempt timed out (lesson 5).
 
 ## Interview questions
 
@@ -93,23 +109,23 @@ and every append is one transaction ending in
    and how do you rebuild state?
 
    *Answer.* Persist an append-only history per workflow: the input, each step's request and
-   result, and every external input. Rebuild state by re-running the deterministic workflow code
-   against it, serving recorded results instead of calling again. Shard histories by workflow ID so
-   one owner writes each history.
+   result, and every external input. Rebuild state by running the deterministic workflow code
+   against it again. Serve recorded results instead of calling again. Shard histories by workflow
+   ID, so one owner writes each history.
 
 2. [practice] The PSP committed the refund, but Temporal has no completion for the activity. What
    does the history show, and what must the next attempt do?
 
-   *Answer.* It shows `ActivityTaskScheduled` and nothing after, or a timeout followed by a retry.
-   The money may have moved anyway. The next attempt must send the same idempotency key (stable for
-   the refund, never the attempt number), so the PSP returns the existing refund instead of
+   *Answer.* It shows `ActivityTaskScheduled` and nothing after it, or a timeout and then a retry.
+   The money may have moved anyway. The next attempt must send the same idempotency key: stable for
+   the refund, never the attempt number. Then the PSP returns the existing refund instead of
    creating a second one. If the outcome cannot be confirmed, the state is "unknown, reconcile",
    not "failed".
 
 3. [core] What is the difference between a command and an event?
 
    *Answer.* A command is what workflow code asks for in a workflow task ("schedule activity X").
-   An event is what the server records. Commands become events; replay compares new commands with
+   An event is what the server records. Commands become events. Replay compares new commands with
    old events.
 
 4. [core] Which of these is in the history: an activity's input, its result, its side effect, a
@@ -126,43 +142,44 @@ mvn -q test -Dtest=L03EventHistoryTest
 [`L03EventHistoryTest`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/L03EventHistoryTest.java)
 runs
 [`ThreeStepWorkflow`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/ThreeStepWorkflow.java)
-(validate, reserve, psp) and has two tests:
+(validate, reserve, psp). It has two tests:
 
-- `historyStoresEveryInputAndEveryResult` prints the finished history and reads the workflow
-  input, every activity input and result, and the workflow result out of it, as stored JSON.
+- `historyStoresEveryInputAndEveryResult` prints the finished history. It reads from it the
+  workflow input, every activity input and result, and the workflow result, as stored JSON.
 - `activityThatIsStillRunningIsNotInTheHistoryYet` holds the psp activity open and reads the
-  history meanwhile: it ends at `ActivityTaskScheduled`, with no Started event for psp. After psp
-  is released, the Started event appears.
+  history in the meantime. The history ends at `ActivityTaskScheduled`, with no Started event for
+  psp. After psp is released, the Started event appears.
 
-On the real server, see the same thing during a slow call. Restart the worker with a 60 s PSP step
-(`mvn -q spring-boot:run -Dspring-boot.run.arguments=--refund.psp-delay=PT60S`), start a refund
-with a new ID, and while it waits run:
+You can see the same thing on the real server during a slow call. Restart the worker with a 60 s
+PSP step (`mvn -q spring-boot:run -Dspring-boot.run.arguments=--refund.psp-delay=PT60S`). Start a
+refund with a new ID. While it waits, run:
 
 ```bash
 temporal workflow show --workflow-id refund-s3-1
 temporal workflow describe --workflow-id refund-s3-1
 ```
 
-`show` ends at `ActivityTaskScheduled`; `describe` lists the pending activity with its attempt
+`show` ends at `ActivityTaskScheduled`. `describe` lists the pending activity with its attempt
 number. In the Web UI, find the workflow's input and the duration of `SubmitToPsp`.
 
 ## Exercises
 
-1. A refund's history ends with `ActivityTaskScheduled` for `SubmitToPsp`, and nothing has been
-   added for five minutes. Did the PSP call happen? Is the workflow dead? What do you check first?
-2. A colleague wants to add the customer's name and address to `RefundRequest` "so the
-   notification activity has them". Argue against it and propose the alternative.
-3. Predict which new event types appear in the history when a workflow sleeps 5 minutes between
-   two activities. (Check in lesson 7.)
+1. A refund's history ends with `ActivityTaskScheduled` for `SubmitToPsp`. Nothing was added for
+   five minutes. Did the PSP call happen? Is the workflow dead? What do you check first?
+2. A colleague wants to add the customer's name and address to `RefundRequest`, "so the
+   notification activity has them". Argue against it, and propose the alternative.
+3. Predict which new event types appear in the history when a workflow sleeps 5 minutes between two
+   activities. (Check in lesson 7.)
 
 ## Answers
 
 Exercises:
 
-1. Unknown: a worker may be inside the call or may have died in it, so the PSP may or may not have
-   the request. The workflow is not dead; it waits for the attempt to finish or time out
+1. Unknown. A worker may be inside the call, or may have died in it. So the PSP may or may not have
+   the request. The workflow is not dead. It waits until the attempt finishes or times out
    (`startToCloseTimeout`), then retries. Check `temporal workflow describe`: the pending activity,
-   its attempt number, last failure, and whether any worker is polling the queue.
-2. The history would store the PII in readable form for the whole retention period and show it in
-   the UI. Pass the customer ID; let the notification activity load contact details itself.
+   its attempt number, the last failure, and whether any worker polls the queue.
+2. The history would store the personal data in readable form for the whole retention period, and
+   show it in the UI. Pass the customer ID. Let the notification activity load the contact details
+   itself.
 3. `TimerStarted` and `TimerFired`, plus a workflow task after the timer fires.

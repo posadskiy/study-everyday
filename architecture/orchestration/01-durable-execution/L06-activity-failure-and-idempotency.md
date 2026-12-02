@@ -1,23 +1,30 @@
 # Lesson 6 — Activity failure, timeouts, idempotency
 
-What the engine does when an activity throws or hangs, how to choose retry policy and timeouts, and
-how to make an activity safe to run twice. Module 1.2 goes deeper on failure semantics; this is the
-foundation.
+What does the engine do when an activity throws or hangs? How do you choose the retry policy and
+the timeouts? How do you make an activity safe to run twice? Module 1.2 goes deeper on failure
+semantics. This lesson is the foundation.
 
 ## The unknown outcome
 
-The worker sends the refund to the PSP and the response never arrives. Three different worlds look
-identical from the worker: the request never arrived; it was processed and the response was lost;
-it is still being processed. There are only two policies. Do not retry, and in the first world the
-customer is never refunded (at-most-once). Retry, and in the second world the customer is refunded
-twice (at-least-once). Payments choose at-least-once and make the repeat harmless. That is
-idempotency.
+The worker sends the refund to the PSP, and the response never arrives. From the worker, three
+different worlds look the same:
+
+- The request never arrived.
+- It was processed, and the response was lost.
+- It is still being processed.
+
+There are only two policies:
+
+- Do not retry. In the first world, the customer never gets the refund. This is at-most-once.
+- Retry. In the second world, the customer gets the refund twice. This is at-least-once.
+
+Payments choose at-least-once and make the repeat harmless. That is idempotency.
 
 ## Idempotency keys
 
-An operation is idempotent when doing it N times has the effect of doing it once. "Set status to
-REFUNDED" is. "Add 1999 to the balance" is not. You make an effect idempotent with a key that
-identifies the intent, and the receiver deduplicates on it:
+An operation is idempotent when doing it N times has the same effect as doing it once. "Set status
+to REFUNDED" is idempotent. "Add 1999 to the balance" is not. You make an effect idempotent with a
+key that identifies the intent. The receiver deduplicates on that key:
 
 ```java
 public String submitToPsp(RefundRequest r, String reservationId) {
@@ -26,136 +33,148 @@ public String submitToPsp(RefundRequest r, String reservationId) {
 }
 ```
 
-A good key is stable across attempts (derived from the refund ID, or generated in the workflow with
-`Workflow.randomUUID()` and passed in; never a UUID made inside the activity and never the attempt
-number), unique per intent (two refunds of one payment get two keys), and stored by the receiver.
-Stripe-style PSPs keep keys for a window, commonly 24 h, and return the original response for a
-repeat. In your own database the key is a unique constraint: `reserveFunds` inserts a reservation
-unique on `refund_id`, `postLedger` writes its rows in one transaction with a unique ledger
-transaction ID. A duplicate e-mail is annoying; a duplicate refund costs money. Match the rigour to
+A good key has three properties:
+
+- **Stable across attempts.** Derive it from the refund ID, or generate it in the workflow with
+  `Workflow.randomUUID()` and pass it in. Never make a UUID inside the activity. Never use the
+  attempt number.
+- **Unique per intent.** Two refunds of one payment get two keys.
+- **Stored by the receiver.** Stripe-style PSPs keep keys for a window, often 24 h. For a repeat,
+  they return the original response.
+
+In your own database, the key is a unique constraint. `reserveFunds` inserts a reservation that is
+unique on `refund_id`. `postLedger` writes its rows in one transaction, with a unique ledger
+transaction ID. A duplicate e-mail is annoying. A duplicate refund costs money. Match the rigour to
 the harm.
 
 ## What the engine does on failure
 
-An activity that throws is retried by the engine according to its retry policy, with no code of
-yours. The activity can read its attempt number
+When an activity throws, the engine retries it according to its retry policy. You write no code
+for this. The activity can read its attempt number
 (`Activity.getExecutionContext().getInfo().getAttempt()`). Retried attempts are not written to the
-history; only the final outcome is. When retries are exhausted, or the failure is marked
-non-retryable, the history gets `ActivityTaskFailed` and the workflow sees an `ActivityFailure`.
-If the workflow does not catch it, the workflow fails.
+history. Only the final outcome is. When retries run out, or the failure is marked non-retryable,
+the history gets `ActivityTaskFailed`, and the workflow sees an `ActivityFailure`. If the workflow
+does not catch it, the workflow fails.
 
-Classify failures deliberately:
+Classify failures on purpose:
 
-- Transient (503, timeout, connection reset, lock timeout): retry.
-- Permanent (card closed, amount above capture, validation error): do not retry. Throw
+- **Transient** (503, timeout, connection reset, lock timeout): retry.
+- **Permanent** (card closed, amount above capture, validation error): do not retry. Throw
   `ApplicationFailure.newNonRetryableFailure(message, type)`, or list exception types in
   `RetryOptions.setDoNotRetry`.
-- Ambiguous ("refund pending at the PSP"): that is domain state, not an exception. Return it as a
-  result and wait for the outcome with a timer or a message (lessons 7–8).
+- **Ambiguous** ("refund pending at the PSP"): this is domain state, not an exception. Return it as
+  a result. Wait for the outcome with a timer or a message (lessons 7–8).
 
 The default retry policy, if you set none (documented): unlimited attempts, first retry after 1 s,
-backoff 2.0, capped at 100 s between attempts. A bug that always throws is retried for days without
-anyone noticing. Always set a maximum or an overall deadline.
+backoff 2.0, at most 100 s between attempts. A bug that always throws is retried for days, and
+nobody notices. Always set a maximum or an overall deadline.
 
-A retry policy is a model of the outage you expect to survive. Ours (200 ms, x2, 5 attempts) spans
-about 3 s: enough for a blip, useless against a 15-minute PSP outage. For that you need a longer
-schedule, or a workflow-level decision after failure: park the refund, alert, wait.
+A retry policy is a model of the outage you expect to survive. Ours (200 ms, x2, 5 attempts) covers
+about 3 s. This is enough for a blip, and useless against a 15-minute PSP outage. For that, you need
+a longer schedule. Or you need a decision in the workflow after the failure: park the refund, alert,
+wait.
 
 ## The four timeouts
 
-- **Start-to-close**: one attempt, from a worker taking it to its result. Fires on a hung call or a
-  dead worker, and the next attempt is scheduled. Set it a bit above the worst normal duration. Too
-  small cuts healthy calls off and repeats them; too large stalls recovery after a crash (the crash
-  lab: 30 s timeout, 31 s recovery).
-- **Schedule-to-close**: the whole step across all attempts. Your overall deadline, for example 15
-  minutes for the PSP step; after it the workflow decides something else.
-- **Schedule-to-start**: time waiting in the queue before any worker takes it. A retry would wait
-  in the same queue, so usually leave it unset and alert on queue latency instead.
-- **Heartbeat**: maximum silence between heartbeats from a long activity. A 20-minute export calls
-  `Activity.getExecutionContext().heartbeat(progress)` every few seconds; with a 10 s heartbeat
-  timeout a dead worker is detected in about 10 s instead of 20 minutes, and the retry can read the
-  last reported progress.
+- **Start-to-close** covers one attempt, from the moment a worker takes it to its result. It fires
+  on a hung call or a dead worker, and the next attempt is scheduled. Set it a bit above the worst
+  normal duration. Too small cuts off healthy calls and repeats them. Too large slows recovery after
+  a crash (the crash lab: 30 s timeout, 31 s recovery).
+- **Schedule-to-close** covers the whole step, across all attempts. It is your overall deadline,
+  for example 15 minutes for the PSP step. After it, the workflow decides something else.
+- **Schedule-to-start** is the time a task waits in the queue before any worker takes it. A retry
+  would wait in the same queue. So usually leave it unset, and alert on queue latency instead.
+- **Heartbeat** is the maximum silence between heartbeats from a long activity. A 20-minute export
+  calls `Activity.getExecutionContext().heartbeat(progress)` every few seconds. With a 10 s
+  heartbeat timeout, a dead worker is detected in about 10 s, not 20 minutes. The retry can read
+  the last reported progress.
 
-Every activity needs start-to-close or schedule-to-close set.
+Every activity needs start-to-close or schedule-to-close.
 
 A timeout makes the engine give up on an attempt. It does not stop the work. The old attempt may
-still be running, or its request may be in flight at the PSP, while the next attempt starts. That
-is the second reason activities must be idempotent.
+still run, or its request may still be in flight at the PSP, while the next attempt starts. This is
+the second reason activities must be idempotent.
 
 ## Under the hood
 
-An activity task carries an opaque **task token**: serialized namespace, workflow ID, run ID,
+An activity task carries an opaque **task token**: the serialized namespace, workflow ID, run ID,
 `scheduled_event_id` and attempt number. The worker sends the same token back with
 `RespondActivityTaskCompleted` or `RespondActivityTaskFailed`. History looks up the pending activity
-in mutable state; if it is gone or the attempt number differs, the call is rejected with "not
-found". That is how the engine ignores the late result of an attempt that already timed out: the
+in mutable state. If it is gone, or the attempt number differs, the call is rejected with "not
+found". This is how the engine ignores the late result of an attempt that already timed out. The
 work is not stopped, but its answer is thrown away.
 
-Retries run on the server. On a failure, History checks the `Failure` the SDK sent (message, stack
-trace, `ApplicationFailureInfo` with `type` and `non_retryable`, cause chain) against the retry
-policy, computes the next delay as
-`min(initialInterval * backoffCoefficient^(attempt-1), maximumInterval)`, and checks that the
-schedule-to-close deadline leaves room for it. If a retry is allowed, it increments the attempt in
-the pending activity, stores the last failure, and creates a timer task for the retry: no event is
-written. Each timeout is a timer task too, tagged with the attempt it belongs to; a timer that fires
-for an old attempt is ignored.
+Retries run on the server. On a failure, the SDK sends a `Failure`: message, stack trace,
+`ApplicationFailureInfo` with `type` and `non_retryable`, and the cause chain. History checks it
+against the retry policy. It computes the next delay as
+`min(initialInterval * backoffCoefficient^(attempt-1), maximumInterval)`. It checks that the
+schedule-to-close deadline leaves room for that delay. If a retry is allowed, History increments
+the attempt in the pending activity, stores the last failure, and creates a timer task for the
+retry. No event is written. Each timeout is a timer task too, tagged with the attempt it belongs
+to. A timer that fires for an old attempt is ignored.
 
-A heartbeat is `RecordActivityTaskHeartbeat`: it stores the time and the details in the pending
-activity, so the next attempt can read them. The Java SDK throttles heartbeats to about 80 % of the
-heartbeat timeout, and the response carries `cancel_requested`, which is how a workflow's
-cancellation reaches running activity code. On the receiving side, an idempotency key is a table
-like `idempotency(key PRIMARY KEY, request_hash, status, response, created_at)`: insert the key as
-`IN_PROGRESS` before doing the work, store the response after; a repeat with a finished key returns
-the stored response, a repeat while it is in progress gets a conflict, and a different
-`request_hash` under the same key is an error.
+A heartbeat is a `RecordActivityTaskHeartbeat` call. It stores the time and the details in the
+pending activity, so the next attempt can read them. The Java SDK throttles heartbeats to about 80 %
+of the heartbeat timeout. The response carries `cancel_requested`. This is how a workflow's
+cancellation reaches running activity code. On the receiving side, idempotency keys live in a table
+like this:
+
+```sql
+idempotency(key PRIMARY KEY, request_hash, status, response, created_at)
+```
+
+Insert the key as `IN_PROGRESS` before doing the work. Store the response after. A repeat with a
+finished key returns the stored response. A repeat while the key is in progress gets a conflict. A
+different `request_hash` under the same key is an error.
 
 ## In production
 
-- Unbounded retries hide bugs: a poison input retries forever, holds a slot, and fills logs.
-- Retry storms: thousands of workflows retrying the same failing PSP every second make the outage
-  worse. Use backoff with a cap, and rate-limit the queue.
-- Timeouts that are too short cause duplicate calls with no crash at all.
-- Exhausted retries do not prove the call failed: the first attempt may have succeeded at the PSP.
-  The right state is "outcome unknown, reconcile", not "not refunded".
-- An idempotency check in your own code ("look in our DB, then call the PSP") races with a
-  concurrent attempt. The key has to be enforced by the receiver, or by a unique constraint.
-- A heartbeat checkpoint must describe committed progress, not work that is still pending.
+- **Unbounded retries hide bugs.** A poison input retries forever, holds a slot and fills the logs.
+- **Retry storms.** Thousands of workflows retry the same failing PSP every second and make the
+  outage worse. Use backoff with a cap, and rate-limit the queue.
+- **Timeouts that are too short** cause duplicate calls with no crash at all.
+- **Exhausted retries do not prove the call failed.** The first attempt may have succeeded at the
+  PSP. The right state is "outcome unknown, reconcile", not "not refunded".
+- **An idempotency check in your own code races.** "Look in our DB, then call the PSP" races with a
+  concurrent attempt. The receiver must enforce the key, or a unique constraint must.
+- **A heartbeat checkpoint must describe committed progress**, not work that is still pending.
 
 ## Interview questions
 
 1. [practice] The PSP committed the charge, but Temporal has no completion result. What should the
    second attempt do?
 
-   *Answer.* Send the same idempotency key as the first attempt, so the PSP returns the existing
-   charge instead of creating another. The key must be stable for the business operation, not per
-   attempt.
+   *Answer.* Send the same idempotency key as the first attempt. Then the PSP returns the existing
+   charge instead of creating another one. The key must be stable for the business operation, not
+   per attempt.
 
 2. [practice] An activity allows 10 s per attempt. Does it finish within 10 s overall?
 
-   *Answer.* No. Start-to-close bounds one attempt. With retries the step can take several attempts
-   plus backoff. Schedule-to-close bounds the whole step; heartbeats detect an attempt that stopped
+   *Answer.* No. Start-to-close limits one attempt. With retries, the step can take several attempts
+   plus backoff. Schedule-to-close limits the whole step. Heartbeats detect an attempt that stopped
    making progress.
 
 3. [guide] Design idempotent execution for a step that calls an external payment API.
 
-   *Answer.* Generate a key per business intent (the refund ID), pass it to the provider on every
-   attempt, persist the provider's reference, and enforce uniqueness on your side with a
-   constraint. Treat a timeout as unknown and resolve it by looking the payment up by key.
+   *Answer.* Generate a key per business intent (the refund ID). Pass it to the provider on every
+   attempt. Store the provider's reference. Enforce uniqueness on your side with a constraint. Treat
+   a timeout as "unknown", and resolve it by looking the payment up by key.
 
 4. [practice] Retries are exhausted for the PSP step. Can you mark the refund as not paid?
 
-   *Answer.* No. The first attempt may have succeeded and only its response was lost. Mark the
+   *Answer.* No. The first attempt may have succeeded, and only its response was lost. Mark the
    outcome as unknown and reconcile: query the PSP by idempotency key, or wait for its webhook.
 
 5. [core] Why is the attempt number a bad idempotency key?
 
-   *Answer.* It changes on every retry, so the receiver sees each attempt as a new request and
-   cannot deduplicate.
+   *Answer.* It changes on every retry. The receiver sees each attempt as a new request and cannot
+   deduplicate.
 
-6. [core] Which timeout bounds recovery after a worker crash mid-activity, and how do you shorten it?
+6. [core] Which timeout limits recovery after a worker crash in the middle of an activity, and how
+   do you shorten it?
 
-   *Answer.* Start-to-close (with schedule-to-close as an overall cap). Add heartbeats with a short
-   heartbeat timeout, so silence is noticed within that timeout.
+   *Answer.* Start-to-close, with schedule-to-close as an overall cap. Add heartbeats with a short
+   heartbeat timeout. Then silence is noticed within that timeout.
 
 ## Lab
 
@@ -164,44 +183,52 @@ mvn -q test -Dtest=L06RetriesAndFailuresTest
 ```
 
 [`L06RetriesAndFailuresTest`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/L06RetriesAndFailuresTest.java)
-has one activity backed by `FakePsp`, which a test tells to fail the first N calls with a 503 or
-every call with a closed card. Retry policy: 4 attempts, 1 s then x2.
+has one activity, backed by `FakePsp`. A test tells it to fail the first N calls with a 503, or
+every call with a closed card. Retry policy: 4 attempts, 1 s, then x2.
 
-- `transientFailuresAreRetriedAndOnlyTheSuccessIsRecorded`: two 503s then success; attempts 1, 2,
-  3; the history has one scheduled and one completed activity and no `ActivityTaskFailed`.
-- `nonRetryableFailureIsNotRetriedAndFailsTheWorkflow`: one attempt; `ActivityTaskFailed` in the
-  history; the client gets `WorkflowFailedException` caused by `ActivityFailure` caused by
+- `transientFailuresAreRetriedAndOnlyTheSuccessIsRecorded`: two 503s, then success. Attempts 1, 2
+  and 3. The history has one scheduled and one completed activity, and no `ActivityTaskFailed`.
+- `nonRetryableFailureIsNotRetriedAndFailsTheWorkflow`: one attempt, and `ActivityTaskFailed` in
+  the history. The client gets `WorkflowFailedException`, caused by `ActivityFailure`, caused by
   `ApplicationFailure` of type `CardClosed`.
 - `retriesStopAtMaximumAttemptsAndTheFailureReachesTheWorkflow`: exactly 4 attempts, then failure.
 - `workflowCanCatchTheActivityFailureAndReturnABusinessResult`: the workflow catches
-  `ActivityFailure` and returns `REFUND_FAILED:CardClosed`, so it completes instead of failing.
+  `ActivityFailure` and returns `REFUND_FAILED:CardClosed`. So it completes instead of failing.
 
-On the real server, add a property `refund.psp-fail-first=3` to `RefundActivitiesImpl` that throws
-on the first three calls, start a refund, and run `temporal workflow describe` repeatedly. Watch the
-pending activity's attempt number and last failure change while the history stays the same.
+On the real server: add a property `refund.psp-fail-first=3` to `RefundActivitiesImpl` that throws
+on the first three calls. Start a refund, and run `temporal workflow describe` again and again.
+Watch the pending activity's attempt number and last failure change, while the history stays the
+same.
 
 ## Exercises
 
-1. Make the fake PSP survive worker restarts: move its map into a `FakePsp` class that writes to a
-   file in `/tmp`, standing in for the PSP's own storage. Rerun the crash lab. How many PSP calls,
-   and how many refunds at the "PSP"?
-2. Choose start-to-close, schedule-to-close and heartbeat for: validate (local DB read, p99 20 ms);
-   submitToPsp (p99 4 s, outages up to 10 minutes); a nightly 20-minute settlement export;
-   notifyCustomer (p99 2 s, duplicates acceptable).
-3. Which of these is safe to retry blindly, and what would the others need?
-   `UPDATE refunds SET status='SENT' WHERE id=?`; `INSERT INTO ledger(refund_id, amount)` with no
-   unique constraint; `POST /v1/refunds` with no key; `redis.incr("refund-count")`.
+1. Make the fake PSP survive worker restarts. Move its map into a `FakePsp` class that writes to a
+   file in `/tmp`. The file plays the PSP's own storage. Run the crash lab again. How many PSP
+   calls happen, and how many refunds at the "PSP"?
+2. Choose start-to-close, schedule-to-close and heartbeat for:
+   - validate: local DB read, p99 20 ms;
+   - submitToPsp: p99 4 s, outages up to 10 minutes;
+   - a nightly 20-minute settlement export;
+   - notifyCustomer: p99 2 s, duplicates acceptable.
+3. Which of these is safe to retry blindly? What would the others need?
+   - `UPDATE refunds SET status='SENT' WHERE id=?`
+   - `INSERT INTO ledger(refund_id, amount)`, with no unique constraint
+   - `POST /v1/refunds`, with no key
+   - `redis.incr("refund-count")`
 
 ## Answers
 
 Exercises:
 
-1. Two calls, one refund: the second call finds the key already stored and returns the first
-   reference. Calls can repeat; effects must not.
-2. validate: start-to-close about 2 s, no heartbeat. submitToPsp: start-to-close about 15–30 s,
-   schedule-to-close about 15 minutes, backoff capped at about a minute, idempotency key required.
-   Export: heartbeat timeout about 10–30 s, start-to-close above the longest run (say 40 minutes).
-   notifyCustomer: start-to-close about 10 s, a few attempts.
-3. The `UPDATE` is idempotent. The `INSERT` needs a unique constraint on `refund_id` (then a
-   duplicate is ignored or detected). The `POST` needs an idempotency key. `incr` is not idempotent:
+1. Two calls, one refund. The second call finds the key already stored and returns the first
+   reference. Calls can repeat. Effects must not.
+2. Settings:
+   - validate: start-to-close about 2 s, no heartbeat.
+   - submitToPsp: start-to-close about 15–30 s, schedule-to-close about 15 minutes, backoff capped
+     at about a minute. Idempotency key required.
+   - Export: heartbeat timeout about 10–30 s, start-to-close above the longest run (say 40
+     minutes).
+   - notifyCustomer: start-to-close about 10 s, a few attempts.
+3. The `UPDATE` is idempotent. The `INSERT` needs a unique constraint on `refund_id`; then a
+   duplicate is ignored or detected. The `POST` needs an idempotency key. `incr` is not idempotent:
    key the counter by refund ID (a set), or accept and document approximate counts.
