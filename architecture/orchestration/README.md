@@ -1,10 +1,11 @@
 # Orchestration engineer, payments focus — learning guide
 
-What to learn, in what order, and what you must be able to do at the end. The plan is **320 h**,
-5 Oct 2026 → mid-July 2027, 8 h a week. The track and the market are in `positions.md` in the
-`personal-career` repo; this guide is the study material. Code lives in
-[payment-disputes/](payment-disputes/), progress in [learning-log.md](learning-log.md), the current
-step in [START_HERE.md](START_HERE.md).
+What to learn, in what order, and what you must be able to do at the end. The plan is **230 h**,
+30 Nov 2026 → 11 July 2027, 8 h a week — re-based on 30 Nov 2026 from the original 320 h (5 Oct
+start). Why and what was cut: "Re-base — 30 Nov 2026" in `docs/career/job/learning-plan.md` in the
+`personal-career` repo, which is the source of truth for dates and hours. The track and the market
+are in `positions.md` there; this guide is the study material. Code lives in
+[payment-disputes/](payment-disputes/), the current step in [START_HERE.md](START_HERE.md).
 
 Written as a panel of four:
 
@@ -19,57 +20,62 @@ Written as a panel of four:
 
 - **Rhythm:** two 2-hour weekday blocks plus one 4-hour weekend block. Weekdays for reading and small
   exercises, the weekend block for building.
+- **Restart gate — by Sun 13 Dec 2026:** JDK and Temporal CLI installed, the crash lab runs on this
+  machine, `mvn -q test` green.
+- **Slip rule:** two weeks in a row under 4 h → cut one *stretch* item that Sunday, keep the dates.
+- **Write the portfolio code yourself.** Use AI to explain and review, not to write it.
 - **One repository** — `payment-disputes` — grows through every module. No throwaway tutorials after
   week 2.
-- **Learning log:** one line per session (date, what, what broke). It becomes the write-up and the
-  interview stories.
 - **A module is done when its final check passes**, not when the hours are spent. Say the answers
   out loud or write them without notes. Fail → spend buffer, not the next module's hours.
-- **Buffer:** 10 h per phase. If a phase overruns by more than its buffer, cut the items marked
-  *stretch*, never the final checks.
-- **At work, in parallel (not counted):** run the Pronet agent platform's spec → code → MR pipeline
-  as a durable workflow with a human approval before merge; add evals and tracing; record lead time,
-  rework and rejection numbers monthly. *Adviser M:* "this is the line that gets you past
-  'production experience required'."
+- **Buffer:** 10 h for the whole plan. If a phase overruns, cut the items marked *stretch*, never
+  the final checks.
+- **At work, in parallel — counted as evidence, not hours:** run the Pronet agent platform's spec →
+  code → MR pipeline as a durable workflow with a human approval before merge; add evals and
+  tracing; record lead time, rework and rejection numbers monthly. *Adviser M:* "this is the line
+  that gets you past 'production experience required'."
 
 ## Overview
 
-| Phase | Weeks | Dates | h | End-of-phase gate |
+No study in the ski week or 21 Dec – 3 Jan. Job-search tasks (lawyer, target list, CV, warm-up
+applications; 15 h) run alongside and are listed in the career repo's learning plan.
+
+| Phase | Dates | Study weeks | h | End-of-phase gate |
 |---|---|---|---|---|
-| **1. Correctness in an engine** | 1–9 | 5 Oct – 6 Dec 2026 | 70 + 10 | Kill the worker mid-refund: it resumes, nothing is refunded twice, a deploy mid-flight breaks nothing |
-| **2. Agent and human steps** | 10–19 | 7 Dec – 14 Feb 2027 | 80 + 10 | A dispute runs end to end with an agent step, human review and an eval gate that blocks a bad prompt |
-| **3. Production and the second family** | 20–28 | 15 Feb – 18 Apr | 70 + 10 | Event in, dashboard out; the same workers run under a BPMN engine; a running workflow survives a version change |
-| **4. Proof and interviews** | 29–40 | 19 Apr – 11 Jul | 60 + 10 | Case study published, mock loops passed, applications out from early May |
-| **Total** | | | **280 + 40 = 320** | |
+| **1. Correctness in an engine** | 30 Nov 2026 – 7 Feb 2027 | 7 | 50 | Kill the worker mid-refund: it resumes, nothing is refunded twice, a deploy mid-flight breaks nothing |
+| **2. Agent and human steps** | 8 Feb – 11 Apr | 9 | 65 | A dispute runs end to end with an agent step, human review and an eval gate that blocks a bad prompt |
+| **3. Production** | 12 Apr – 16 May | 5 | 35 | Event in, dashboard out; a running workflow survives a version change; ADR code-first vs model-first |
+| **4. Proof and interviews** | 17 May – 11 Jul | 8 | 55 | Case study cleared, mock loops passed, best-fit applications out |
+| **Total** (with 15 h job search and 10 h buffer) | | **29** | **230** | |
 
 ### Contents
 
-- [Phase 1 — Correctness in an engine](#phase-1--correctness-in-an-engine-70-h)
-  - [1.1 The durable execution model](#11-the-durable-execution-model--20-h) ·
-    [1.2 Failure semantics](#12-failure-semantics--15-h) ·
-    [1.3 Sagas and money correctness](#13-sagas-and-money-correctness--15-h) ·
-    [1.4 Determinism and versioning](#14-determinism-and-versioning--12-h) ·
-    [1.5 Testing workflows](#15-testing-workflows--8-h)
-- [Phase 2 — Agent and human steps](#phase-2--agent-and-human-steps-80-h)
-  - [2.1 Spring AI](#21-spring-ai-for-agent-steps--20-h) ·
-    [2.2 Agent as an activity](#22-the-agent-as-a-workflow-activity--12-h) ·
-    [2.3 Human in the loop](#23-human-in-the-loop--12-h) ·
-    [2.4 Evals](#24-evals--20-h) ·
-    [2.5 Guardrails](#25-guardrails-and-agent-security--10-h) ·
+- [Phase 1 — Correctness in an engine](#phase-1--correctness-in-an-engine-50-h)
+  - [1.1 The durable execution model](#11-the-durable-execution-model--18-h) ·
+    [1.2 Failure semantics](#12-failure-semantics--12-h) ·
+    [1.3 Sagas and money correctness](#13-sagas-and-money-correctness--12-h) ·
+    [1.4 Determinism and versioning](#14-determinism-and-versioning--8-h) ·
+    [1.5 Testing workflows](#15-testing-workflows--merged-into-1114)
+- [Phase 2 — Agent and human steps](#phase-2--agent-and-human-steps-65-h)
+  - [2.1 Spring AI](#21-spring-ai-for-agent-steps--15-h) ·
+    [2.2 Agent as an activity](#22-the-agent-as-a-workflow-activity--10-h) ·
+    [2.3 Human in the loop](#23-human-in-the-loop--10-h) ·
+    [2.4 Evals](#24-evals--16-h) ·
+    [2.5 Guardrails](#25-guardrails-and-agent-security--8-h) ·
     [2.6 Dispute domain](#26-dispute-domain--6-h)
-- [Phase 3 — Production and the second family](#phase-3--production-and-the-second-family-70-h)
-  - [3.1 Event triggers](#31-event-triggers--12-h) ·
-    [3.2 Operating workflows](#32-operating-workflows--16-h) ·
-    [3.3 Deploying](#33-deploying--10-h) ·
-    [3.4 BPMN and DMN](#34-the-second-family-bpmn-and-dmn--22-h) ·
-    [3.5 Migrations](#35-migrations--10-h)
-- [Phase 4 — Proof and interviews](#phase-4--proof-and-interviews-60-h)
+- [Phase 3 — Production](#phase-3--production-35-h)
+  - [3.1 Event triggers](#31-event-triggers--8-h) ·
+    [3.2 Operating workflows](#32-operating-workflows--14-h) ·
+    [3.3 Deploying](#33-deploying--5-h) ·
+    [3.4 BPMN and DMN literacy](#34-the-second-family-bpmn-and-dmn-literacy--4-h) ·
+    [3.5 Migrations](#35-migrations--4-h)
+- [Phase 4 — Proof and interviews](#phase-4--proof-and-interviews-55-h)
 - [Final check — July 2027](#final-check--july-2027)
 - [Glossary](#glossary)
 
 ---
 
-## Phase 1 — Correctness in an engine (70 h)
+## Phase 1 — Correctness in an engine (50 h)
 
 **Goal:** one payment process modelled as a durable workflow that is correct under crashes, retries,
 timeouts and redeploys. The lab process is a **refund** — the shortest money movement that still
@@ -80,7 +86,10 @@ modules, when the extra rules are the point of the lesson.
 (`temporal server start-dev`). Every concept here has an equivalent in Conductor, Step Functions
 and BPMN engines; learn the concept, use Temporal as the lab.
 
-### 1.1 The durable execution model — 20 h
+### 1.1 The durable execution model — 18 h
+
+> **Added 30 Nov 2026 (plan review):** CI from week one — GitHub Actions runs `mvn test` on every push, and the `payment-disputes` README
+> starts with the one command that runs the stack.
 
 > **Full course:** [01-durable-execution/](01-durable-execution/README.md) — ten two-hour sessions
 > with explanations, runnable labs (tests and a real worker-crash script), exercises, checkpoint
@@ -129,7 +138,11 @@ entries → notify. Activities as Spring beans; a worker app with Spring Boot. *
 - Choose signal vs query vs update for: "customer adds evidence", "show dispute status", "approve
   and get the new state back".
 
-### 1.2 Failure semantics — 15 h
+### 1.2 Failure semantics — 12 h
+
+> **Added 30 Nov 2026 (plan review):** the **late webhook** case. The PSP confirms a refund an hour after the workflow gave up and marked it
+> failed; the webhook handler finds the workflow by refund ID, the ledger is corrected with a reversal,
+> nothing is paid twice. Build it and test it with the fault-injecting mock.
 
 **Why it matters.** Money systems fail in the gaps: a call that timed out but succeeded, a retry that
 paid twice. Interviewers probe this first.
@@ -184,7 +197,12 @@ Temporal docs "Retry policies", "Activity timeouts".
 - Set retry and timeout values for a PSP call with a 30 s p99 and justify each number.
 - Show a test where the activity runs three times and the PSP and the ledger see one refund.
 
-### 1.3 Sagas and money correctness — 15 h
+### 1.3 Sagas and money correctness — 12 h
+
+> **Added 30 Nov 2026 (plan review):** the ledger is **append-only** (corrections are reversal entries, never updates). **Partial and
+> multiple refunds** never exceed the captured amount, checked under a lock; refunds go out in the
+> original currency. Final check: two concurrent partial refunds that together exceed the capture — one
+> succeeds, one is rejected, the ledger has only inserts.
 
 **Why it matters.** A refund touches several systems that cannot share a transaction. You must
 always end in a consistent, explainable state — and be able to prove the ledger balances.
@@ -237,7 +255,7 @@ PSP rejected → release the reservation. A ledger table with a balance-invarian
 - Explain a lost update under read committed and the two ways you prevent it.
 - Show that 1,000 concurrent refunds leave the ledger summing to zero.
 
-### 1.4 Determinism and versioning — 12 h
+### 1.4 Determinism and versioning — 8 h
 
 **Why it matters.** Replay only works if the workflow code makes the same decisions every time.
 Breaking that in production stalls every running workflow of that type. This is where Temporal
@@ -283,7 +301,10 @@ all complete correctly.
 - Explain three strategies for changing a workflow with executions in flight, and when each fits.
 - Show replay tests running recorded v1 histories against v2 code in CI.
 
-### 1.5 Testing workflows — 8 h
+### 1.5 Testing workflows — merged into 1.1–1.4
+
+*Re-based:* write these tests in the module whose code they cover (time skipping in 1.2,
+compensations in 1.3, replay in 1.4). Testcontainers is *stretch*.
 
 **Why it matters.** Long-running, failure-heavy code is untestable without tooling that controls time
 and failures. A fast suite is also your strongest portfolio signal.
@@ -316,12 +337,12 @@ runs in under a minute.
 
 ---
 
-## Phase 2 — Agent and human steps (80 h)
+## Phase 2 — Agent and human steps (65 h)
 
 **Goal:** a chargeback workflow where an agent gathers evidence and drafts a response, a human
 reviews risky cases, and an eval suite blocks regressions.
 
-### 2.1 Spring AI for agent steps — 20 h
+### 2.1 Spring AI for agent steps — 15 h
 
 **Why it matters.** Most JVM shops add AI through Spring AI. You need to make a model call that
 returns typed data and uses tools you control.
@@ -370,7 +391,11 @@ specification at modelcontextprotocol.io; Anthropic, *Building effective agents*
   ID is never a model argument.
 - Swap the model provider with a config change and rerun the same test.
 
-### 2.2 The agent as a workflow activity — 12 h
+### 2.2 The agent as a workflow activity — 10 h
+
+> **Added 30 Nov 2026 (plan review):** **no money moves on model output alone.** Money-moving activities accept only an `ApprovedAction`,
+> which only the rules engine or a reviewer's update can create. An ArchUnit test proves no path from
+> the agent activity reaches a money-moving activity without that step.
 
 **Why it matters.** This is the core design of the whole track: the agent is powerful but bounded,
 and the process stays deterministic and auditable around it.
@@ -409,7 +434,11 @@ and the process stays deterministic and auditable around it.
 - Name three limits you enforce in code around the agent, and the failure each prevents.
 - State the cost per dispute and how you would cut it by half.
 
-### 2.3 Human in the loop — 12 h
+### 2.3 Human in the loop — 10 h
+
+> **Added 30 Nov 2026 (plan review):** scheme deadlines are calendar dates — store them in UTC with the source time zone and fire the timer
+> at deadline minus a safety margin (the acquirer's cut-off is earlier than the scheme's). If nobody
+> acts, escalate; never just wait.
 
 **Why it matters.** Regulated processes require a person at the risky points. Waiting for a human
 for hours or days, with deadlines, is exactly what durable workflows are good at.
@@ -440,7 +469,7 @@ threshold or confidence below 0.7 → human.
   worker restarts mid-review.
 - Show the audit record for one case and explain how an auditor would use it.
 
-### 2.4 Evals — 20 h
+### 2.4 Evals — 16 h
 
 **Why it matters.** A prompt or model change is a code change with no compiler. Evals are the
 compiler. "How do you know your agent works?" is asked in every AI interview.
@@ -472,7 +501,7 @@ compiler. "How do you know your agent works?" is asked in every AI interview.
   regressed.
 - Explain why 48/50 on one run is not proof the change is safe.
 
-### 2.5 Guardrails and agent security — 10 h
+### 2.5 Guardrails and agent security — 8 h
 
 **Why it matters.** An agent that reads customer text and can influence money movement is an attack
 surface. Banks will ask how it is contained.
@@ -497,6 +526,11 @@ surface. Banks will ask how it is contained.
 correctly, and explain which layer stopped each one.
 
 ### 2.6 Dispute domain — 6 h
+
+> **Added 30 Nov 2026 (plan review):** the **refund–chargeback collision** (+2 h, taken from 2.4). (1) A chargeback on an already-refunded
+> payment is answered with "credit already processed", not accepted. (2) A refund requested while a
+> dispute is open is blocked or routed to review. (3) A refund and a chargeback within minutes — one
+> per-payment state decides which wins. One test per case: the customer is credited once.
 
 **Why it matters.** Domain fluency is what separates you from a generic workflow engineer.
 
@@ -532,12 +566,12 @@ dispute flows and where your system saves time.
 
 ---
 
-## Phase 3 — Production and the second family (70 h)
+## Phase 3 — Production (35 h)
 
-**Goal:** the system starts from real events, is observable, deploys like production, and the same
-workers also run under a BPMN engine.
+**Goal:** the system starts from real events, is observable and deploys like production. The BPMN
+family is covered as reading, a drawing and an ADR — not a second running implementation.
 
-### 3.1 Event triggers — 12 h
+### 3.1 Event triggers — 8 h
 
 **Why it matters.** In production, workflows start from events — Kafka messages, PSP webhooks — and
 those arrive duplicated and out of order.
@@ -562,7 +596,7 @@ those arrive duplicated and out of order.
 **Final check — you can:** replay a Kafka topic with duplicates and out-of-order events and show
 exactly one workflow per chargeback, in the right state.
 
-### 3.2 Operating workflows — 16 h
+### 3.2 Operating workflows — 14 h
 
 **Why it matters.** Running it is the senior part of the job — and where your Pronet production
 experience counts.
@@ -596,7 +630,10 @@ experience counts.
 - Explain how many workers you need for 10,000 disputes a day and what you would measure first.
 - Walk through the "model provider is down" runbook.
 
-### 3.3 Deploying — 10 h
+### 3.3 Deploying — 5 h
+
+*Re-based:* the stack runs with one `docker compose up`; Kubernetes below is overview level and
+the kind/k3d deploy is *stretch*.
 
 **Why it matters.** "Production-ready" in an interview means you have deployed and rolled it, not
 only run it locally.
@@ -612,10 +649,13 @@ only run it locally.
   — exactly when non-deterministic changes bite. Tie deploys to the versioning strategy from 1.4.
 - **mTLS** between workers and the engine — overview level: why, and where certificates live.
 
-**Final check — you can:** deploy the stack to a local cluster (kind or k3d) with one command and
-roll a new worker version while workflows are running.
+**Final check — you can:** start the stack with one `docker compose up` and roll a new worker
+version while workflows are running.
 
-### 3.4 The second family: BPMN and DMN — 22 h
+### 3.4 The second family: BPMN and DMN literacy — 4 h
+
+*Re-based:* read the topics, draw the dispute flow in Camunda Modeler or bpmn.io (not run) and write
+the ADR. Running it on an engine through `DisputeSteps` is *stretch*.
 
 **Why it matters.** Banks, insurers and lenders run model-first engines (Camunda, IBM BAW, jBPM,
 Flowable, Pega). Reading and modelling BPMN unlocks that half of the market.
@@ -640,18 +680,19 @@ Flowable, Pega). Reading and modelling BPMN unlocks that half of the market.
 - **One open engine.** Flowable (Apache 2.0) or Camunda (free for local development). Pick one; the
   notation is the transferable part.
 
-**Build:** the dispute flow as BPMN with the DMN table, driving the *same* Spring services through an
-engine-neutral interface (`DisputeSteps`). An ADR: "code-first or model-first for disputes".
+**Build:** the dispute flow drawn as BPMN with one boundary timer and the DMN table. An ADR:
+"code-first or model-first for disputes". *Stretch:* run it on Flowable or Camunda, driving the
+*same* Spring services through an engine-neutral interface (`DisputeSteps`).
 
 **Sources:** Freund & Rücker, *Real-Life BPMN*; Rücker, *Practical Process Automation* (O'Reilly).
 
 **Final check — you can:**
 - Read any bank's BPMN diagram and explain it to a developer.
-- Model a boundary timer that escalates a review task, with no notes.
+- Draw a boundary timer that escalates a review task, with no notes.
 - Argue both sides of model-first vs code-first in five minutes, with your own project as the
   example.
 
-### 3.5 Migrations — 10 h
+### 3.5 Migrations — 4 h
 
 **Why it matters.** Legacy BPM estates (IBM BAW, Camunda 7, Pega) are being moved to modern engines
 through the decade — steady work for employees and contractors alike.
@@ -674,7 +715,8 @@ engine A to engine B, with the rollback criteria.
 
 ### Phase 3 panel notes
 
-- **Adviser M:** the BPMN half unlocks bank ads (Barclays, Nedbank-type); migrations unlock
+- **Adviser M:** BPMN literacy and the ADR get you through bank screens (Barclays, Nedbank-type); a
+  running BPMN implementation was cut because the ads accept "or comparable". Migrations unlock
   consultancy and contract work after mid-2027.
 - **Adviser E:** the dashboard screenshot and the ADR go into the README. Interview question:
   *"Temporal or Camunda — which would you choose here and why?"*
@@ -682,21 +724,24 @@ engine A to engine B, with the rollback criteria.
 
 ---
 
-## Phase 4 — Proof and interviews (60 h)
+## Phase 4 — Proof and interviews (55 h)
 
-### 4.1 Pronet case study — 10 h
+### 4.1 Pronet case study — 6 h
 
 One page: problem, what the agent platform does, your role, architecture, numbers (lead time,
 integrations per month, rework, rejections), what went wrong and what you changed. No confidential
 details; have it cleared.
 
-### 4.2 Public write-up — 10 h
+### 4.2 Public write-up — 6 h
 
 One post: *"Agent steps in payment workflows: what we enforce in code, what we leave to the model"*,
-built from the project and the learning log. Optional: submit it as a talk to a Java meetup or
+built from the project. Optional: submit it as a talk to a Java meetup or
 conference.
 
-### 4.3 System design — 15 h
+### 4.3 System design — 20 h
+
+> **Added 30 Nov 2026 (plan review):** a fifth prompt — a refund and a chargeback on the same payment within an hour, at 1,000 disputes a
+> day; never credit the customer twice.
 
 Practise out loud, 45 minutes each, at least six times:
 
@@ -721,7 +766,11 @@ Eight stories in situation–action–result form, with numbers: a production in
 correctness bug, leading the 6-person team, shipping the agent platform, a disagreement on design, a
 failure and what changed, a migration, saying no to a stakeholder.
 
-### 4.6 Applications — 10 h
+### 4.6 Applications — 8 h
+
+> **Added 30 Nov 2026 (plan review):** write the pay script before the first call — walk-away €85k, target €100k+, ask whether the band is
+> location-agnostic or location-adjusted (adjusted offers from Ljubljana typically land at €65–85k).
+> Details in the career repo's learning plan.
 
 CV and LinkedIn rewritten around the pitch; 15–25 targeted applications from early May across payment
 companies, banks, engine vendors and consultancies (see `positions.md`); a tracker with stage and pay
@@ -756,9 +805,10 @@ answer for each.
 **Do live**
 
 - Kill a worker mid-flow and show recovery with no duplicate money movement.
+- Run the refund–chargeback collision tests and the test that the agent cannot move money.
 - Ship a workflow change while executions are waiting.
 - Change a prompt and show the eval gate fail.
-- Model a BPMN process with an escalation timer and a DMN table.
+- Draw a BPMN process with an escalation timer and a DMN table.
 - Whiteboard one of the 4.3 designs in 45 minutes.
 
 **Show**
