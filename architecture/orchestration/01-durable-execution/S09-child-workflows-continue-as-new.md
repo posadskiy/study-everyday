@@ -62,10 +62,28 @@ it is stored in the next run's first event.
 
 ## Under the hood
 
-The history limits are documented as a warning at about 10 K events or 10 MB, and a hard limit at
-about 50 K events or 50 MB; a workflow that crosses the hard limit is terminated. Long before that,
-replay gets slow, and every deploy replays every open execution. Long loops, many signals and large
-fan-outs grow a history; continue-as-new cuts it, child workflows spread it across executions.
+A child start is a chain across shards, not one transaction. The parent's command records
+`StartChildWorkflowExecutionInitiated` together with a transfer task on the parent's shard. The
+transfer processor calls the child's shard to create the execution, with the child's workflow ID
+and a request ID, so a repeated call after a crash does not create a second child. The parent then
+records `ChildWorkflowExecutionStarted`. When the child closes, its shard sends a similar task back,
+and the parent records `ChildWorkflowExecutionCompleted` (or `Failed`) and gets a workflow task.
+The parent close policy is applied the same way, by a task that runs when the parent closes. In the
+SDK, `Async.function` starts a new workflow thread in the deterministic runner, and
+`Promise.allOf(...).get()` parks the parent's thread until every child result event has resolved
+its promise.
+
+Continue-as-new is atomic because both runs share a workflow ID and so a shard. One transaction
+closes the current run with `WorkflowExecutionContinuedAsNew`, creates the new run with its
+arguments in `WorkflowExecutionStarted`, and moves the `current_executions` pointer for that
+workflow ID to the new run ID. Clients that address the workflow by ID follow the pointer, so
+signals and queries reach the new run.
+
+History checks the size and event count of every execution on each write. The limits are documented
+as a warning at about 10 K events or 10 MB and a hard limit at about 50 K events or 50 MB; a workflow
+that crosses the hard limit is terminated. Before that, the server sets `suggest_continue_as_new` on
+the workflow task, which is what `isContinueAsNewSuggested()` reads. Long before any limit, replay
+gets slow, and every deploy replays every open execution.
 
 ## In production
 

@@ -94,6 +94,32 @@ Two lessons. Give different operations different activity methods (`reserveFunds
 `step(String)` is the anti-pattern on purpose. And treat any reordering of calls as a breaking
 change, even when replay passes.
 
+## Under the hood
+
+The Java SDK runs workflow code in a `DeterministicRunner`. Workflow threads are real Java threads,
+but a global lock lets only one run at a time, and a thread gives the lock back only when it blocks
+on an SDK primitive: `Promise.get()`, `Workflow.await`, `Workflow.sleep`. One workflow task is a
+loop: apply the new events (each resolves a promise with its recorded result), then
+`runUntilAllBlocked()`, then collect the commands the code produced. Because the scheduling order
+is fixed and every wake-up comes from an event, the same history always drives the code through the
+same path.
+
+Matching is done by state machines (`WorkflowStateMachines`, one machine per command: activity,
+timer, child, marker). Each command the code issues gets the next sequence position. While events
+remain in the history, the SDK takes the next command-producing event and checks it against the
+next command: same command type and same activity or timer identity, or `TMPRL1100`. After the
+match, the result is routed by the event's ID, not by arguments. That is the blind spot at code
+level: the third `ScheduleActivityTask` command is paired with the third `ActivityTaskScheduled`
+event, whatever its input was. `Workflow.currentTimeMillis()` returns the time stored on the
+workflow task being replayed, and `Workflow.randomUUID()` draws from a generator seeded
+deterministically per run, which is how those calls stay stable.
+
+`Workflow.getVersion("change-id", min, max)` is the escape hatch for deploys (module 1.4): on first
+execution it records a `MarkerRecorded` event with the chosen version; on replay it reads the
+marker, so old executions keep the old branch. To build replay yourself you need exactly this: an
+event cursor, a coroutine or single-lock scheduler for the user code, and a compare-or-fail step on
+every command the code emits.
+
 ## In production
 
 - **Every deploy is a replay test you did not run.** A rolling deploy restarts workers, caches go

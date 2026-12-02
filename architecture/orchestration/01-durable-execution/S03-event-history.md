@@ -34,23 +34,32 @@ from session 2 looks like this:
     WorkflowExecutionCompleted the RefundResult
 ```
 
-## Under the hood: workflow tasks, commands and events
+## Under the hood
 
 A workflow task is one chance for the workflow code to run. The server schedules one whenever
 something the workflow may care about happens: it started, an activity finished, a timer fired, a
-message arrived. A worker takes the task, runs the code until it blocks again (waiting for an
-activity, a timer, a message) and answers with a list of **commands**: "schedule activity
-SubmitToPsp", "start a timer", "complete the workflow". The server turns each command into an
-**event** and appends it.
+message arrived. A worker takes the task, runs the code until it blocks again and answers with a
+list of **commands**: "schedule activity SubmitToPsp", "start a timer", "complete the workflow".
+The server turns each command into an **event** and appends it. Commands are what the code asks
+for; events are what got recorded. Replay (session 4) compares the two.
 
-So commands are what the code asks for, and events are what got recorded. Replay (session 4) is a
-comparison of the two: the commands your current code produces must match the events already in
-the history.
+An event is a protobuf `HistoryEvent`: a dense `event_id` (1, 2, 3, ...), a time, a type and
+type-specific attributes. Events point at each other by ID: `ActivityTaskCompleted` carries the
+`scheduled_event_id` of its `ActivityTaskScheduled`, which is how the SDK routes a result to the
+call that asked for it. Arguments and results are `Payload`s: bytes plus metadata such as
+`encoding: json/plain`, produced by the SDK's data converter (Jackson in Java). The server never
+parses them, which is why a payload codec can compress or encrypt them on the client.
 
-On the server, a workflow's history is owned by one shard of the History service (the workflow ID is
-hashed to a shard) and written to its database: Cassandra, PostgreSQL or MySQL. Task queues are
-served by a separate Matching service. You do not need these internals to use Temporal, but
-"history sharded by workflow ID" is how you answer "how does it scale" questions.
+On the server each workflow has two records, written together. The events go into a history table
+(`history_node` in the SQL schema), appended in batches. Next to it is **mutable state**: one row
+per execution in `executions` (with side tables) holding the next event ID, pending activities with
+their attempt and last failure, pending timers and pending children. Mutable state is why retries
+are invisible in the history: they update the pending activity, not the log. A write is a
+conditional update: it commits only if the shard's ownership (`range_id`) and the execution's
+version are still what this host read, so two hosts can never both append. From scratch:
+`events(workflow_id, event_id, type, data, PRIMARY KEY (workflow_id, event_id))` plus a state row,
+and every append is one transaction ending in
+`UPDATE state SET next_event_id = :n + :k WHERE id = :id AND next_event_id = :n`.
 
 ## What is not in the history
 

@@ -35,23 +35,30 @@ public interface ReviewWorkflow {
 ## Under the hood
 
 All handlers run on the workflow thread under the same determinism rules as the workflow code.
+`SignalWorkflowExecution` goes to History, which appends `WorkflowExecutionSignaled` and schedules a
+workflow task if none is pending. If a workflow task is running on a worker at that moment, the
+signal is buffered and written when that task completes, and a new task follows right away. The
+client sends a request ID with each signal, and History keeps recent IDs in mutable state, so a
+client retry does not deliver the signal twice. On replay a signal is delivered at its position in
+the history, so state built from signals is rebuilt exactly. Signalling a workflow that does not
+exist or is closed fails. Signal-with-start creates the execution and appends the signal in one
+History transaction.
 
-Signals are events in the history, so on replay each one is delivered to its handler at the same
-position, and state built from signals is rebuilt exactly. They are delivered in the order the server
-accepted them. Signalling a workflow that does not exist or is closed fails.
+A query goes to Matching and is routed to the sticky queue of the worker that has the execution
+cached; otherwise any worker replays the history first. The SDK runs the handler in read-only mode:
+starting an activity or a timer inside it throws. That is why a query fails until the first
+workflow task has completed, and why a query on a closed workflow still works (it replays the
+history) for as long as the history is retained.
 
-A query needs a worker to run the handler: it is answered from the worker's cache or after a replay.
-Two consequences measured in the lab: a query fails until the workflow's first workflow task has
-completed, and a query on a closed workflow still works (it replays the history), for as long as the
-history is retained.
-
-An update's validator runs inside a workflow task before the update is accepted. A rejected update
-leaves no update event and changes no state, though the workflow task it ran in may appear as an
-empty triplet. That is the advantage over validating inside a signal handler, where the bad signal
-is recorded either way. An update to a finished workflow is refused before any validator runs.
-
-Signal-with-start sends a signal and starts the workflow if it does not exist, atomically. Typical
-use: "add evidence to dispute d-17, creating the dispute workflow if this is the first message".
+An update is not an event when it arrives. History keeps it in an in-memory registry and attaches it
+to the next workflow task as a protocol **message**, separate from the events. The worker runs the
+validator; if it throws, the worker returns a rejection and History writes nothing about the update
+(the workflow task it rode on may still appear as an empty triplet). If it passes, the worker
+returns an acceptance, History writes `WorkflowExecutionUpdateAccepted`, and after the handler
+finishes, `...UpdateCompleted` with the result, which releases the caller's long-poll. An update to
+a finished workflow is refused before any validator runs. From scratch: an inbox per workflow
+(`inbox(workflow_id, seq, request_id UNIQUE, payload)`) drained into the next workflow task, plus a
+response channel for the caller that waits.
 
 ## Why "signal, then query" is a race
 

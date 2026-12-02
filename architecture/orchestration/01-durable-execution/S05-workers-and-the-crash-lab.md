@@ -37,21 +37,29 @@ annotations alone start no worker at all, and workflows sit at their first workf
 
 ## Under the hood
 
-The server is several services. **Frontend** takes API calls. **History** owns workflow state,
-sharded by workflow ID, and also fires timers. **Matching** owns task queues and hands tasks to
-polling workers. Adding workers scales the execution of your code. It does not help if the History
-service or its database is the bottleneck.
+The server is several services. **Frontend** takes the gRPC API calls. **History** owns workflow
+state, sharded by workflow ID, and fires timers. **Matching** owns task queues. A task queue is
+split into partitions (4 by default) owned by different Matching hosts. When a task arrives and a
+poller is already waiting, Matching hands it over in memory ("sync match") and nothing is written;
+otherwise the task is persisted and served from the backlog later. Adding workers scales the
+execution of your code, not History or its database.
 
-When no worker is polling, a task simply waits in its queue. Nothing fails and nothing is lost; the
-workflow is delayed. The metric to watch is schedule-to-start latency: how long tasks wait before a
-worker takes them.
+In the Java SDK, `WorkerFactory` creates one `Worker` per task queue, which contains a workflow
+worker and an activity worker. Each has poller threads and a fixed number of execution slots
+(`maxConcurrentActivityExecutionSize`, 200 by default). A poller asks for a task only when a slot
+is free, so a busy worker stops polling and the backlog shows up as schedule-to-start latency on
+the server, not as an overloaded process. A long poll is an ordinary gRPC call that the server holds
+for up to about a minute; an empty response just means "poll again".
 
-After a worker completes a workflow task it keeps the execution in its cache, and the server
-routes that execution's next workflow task to the worker's own sticky queue, with only the new
-events, so no replay is needed. If that worker does not take the task within the sticky timeout
-(5 s by default, according to the docs; not measured here) the task goes back to the normal queue
-and any worker takes it, replaying the full history. That covers a worker that dies between steps.
-A worker that dies during an activity is a different case, shown below.
+Sticky execution: after a workflow task, the worker polls a private queue named after itself, and
+History sends that execution's next task there with only the new events. The task has a
+schedule-to-start timeout on the sticky queue (5 s by default, according to the docs; not measured
+here); when it expires, History moves the task to the normal queue and any worker replays the full
+history. A crash mid-activity is handled by a different timer: when the attempt started, History
+created a timer task for its start-to-close timeout, and when that fires with the attempt still
+open, it schedules the retry. From scratch, a task queue is
+`SELECT ... FROM tasks WHERE queue = :q ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1`, with a
+visibility deadline instead of a delete, held open by a long-poll endpoint.
 
 ## The crash lab
 

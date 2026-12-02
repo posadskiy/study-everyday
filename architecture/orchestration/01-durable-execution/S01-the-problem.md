@@ -53,6 +53,31 @@ to an external system. If the request was sent and the response was lost, the en
 retry (maybe paying twice) or give up (maybe never paying). Durable execution gives at-least-once
 steps; you make them safe with idempotency keys (session 6).
 
+## Under the hood
+
+Every durable-execution engine reduces to one primitive: a log of step results keyed by workflow
+ID, and a rule that a step is looked up before it runs and appended after it finishes. The smallest
+version is two tables, `workflow(id, status, input, lease_owner, lease_until)` and
+`step_result(workflow_id, seq, name, output, PRIMARY KEY (workflow_id, seq))`, and one function:
+`<T> T step(String name, Supplier<T> fn)` increments a counter, selects the row for that `seq`,
+returns the stored output if it exists, otherwise runs `fn` and inserts the row. Recovery is a
+scanner that takes over workflows with an expired lease
+(`UPDATE workflow SET lease_owner = :me, lease_until = now() + 30s WHERE id = :id AND lease_until < now()`)
+and calls the workflow function again from the top. Libraries such as DBOS work this way on
+PostgreSQL.
+
+The sketch already shows the two hard parts. The gap between `fn` returning and the insert
+committing is the "crash between PSP and ledger" window, moved but not removed, so a step can run
+twice and needs an idempotency key. And a lease alone is not enough: a worker frozen by a long GC
+pause wakes up after its lease expired and keeps writing while a second worker runs the same
+workflow. The fix is a fencing token: each takeover increments a `lease_version`, and every insert
+checks it (`... WHERE workflow.lease_version = :mine`), so the stale worker's writes fail.
+
+What Temporal adds on top of this sketch: the workflow does not hold a thread or a lease while it
+waits. Progress is split into short tasks handed out through queues, waits become server-side
+timers, messages are appended to the same log, and the log is sharded across servers. Sessions 2–9
+take these parts one at a time.
+
 ## In production
 
 The cron-and-status-column design is what most teams already run. Its typical incidents: two job

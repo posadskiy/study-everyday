@@ -82,6 +82,33 @@ A timeout makes the engine give up on an attempt. It does not stop the work. The
 still be running, or its request may be in flight at the PSP, while the next attempt starts. That
 is the second reason activities must be idempotent.
 
+## Under the hood
+
+An activity task carries an opaque **task token**: serialized namespace, workflow ID, run ID,
+`scheduled_event_id` and attempt number. The worker sends the same token back with
+`RespondActivityTaskCompleted` or `RespondActivityTaskFailed`. History looks up the pending activity
+in mutable state; if it is gone or the attempt number differs, the call is rejected with "not
+found". That is how the engine ignores the late result of an attempt that already timed out: the
+work is not stopped, but its answer is thrown away.
+
+Retries run on the server. On a failure, History checks the `Failure` the SDK sent (message, stack
+trace, `ApplicationFailureInfo` with `type` and `non_retryable`, cause chain) against the retry
+policy, computes the next delay as
+`min(initialInterval * backoffCoefficient^(attempt-1), maximumInterval)`, and checks that the
+schedule-to-close deadline leaves room for it. If a retry is allowed, it increments the attempt in
+the pending activity, stores the last failure, and creates a timer task for the retry: no event is
+written. Each timeout is a timer task too, tagged with the attempt it belongs to; a timer that fires
+for an old attempt is ignored.
+
+A heartbeat is `RecordActivityTaskHeartbeat`: it stores the time and the details in the pending
+activity, so the next attempt can read them. The Java SDK throttles heartbeats to about 80 % of the
+heartbeat timeout, and the response carries `cancel_requested`, which is how a workflow's
+cancellation reaches running activity code. On the receiving side, an idempotency key is a table
+like `idempotency(key PRIMARY KEY, request_hash, status, response, created_at)`: insert the key as
+`IN_PROGRESS` before doing the work, store the response after; a repeat with a finished key returns
+the stored response, a repeat while it is in progress gets a conflict, and a different
+`request_hash` under the same key is an error.
+
 ## In production
 
 - Unbounded retries hide bugs: a poison input retries forever, holds a slot, and fills logs.
