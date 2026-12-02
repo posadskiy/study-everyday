@@ -1,4 +1,4 @@
-# Session 6 — Activity failure, timeouts, idempotency
+# Lesson 6 — Activity failure, timeouts, idempotency
 
 What the engine does when an activity throws or hangs, how to choose retry policy and timeouts, and
 how to make an activity safe to run twice. Module 1.2 goes deeper on failure semantics; this is the
@@ -51,7 +51,7 @@ Classify failures deliberately:
   `ApplicationFailure.newNonRetryableFailure(message, type)`, or list exception types in
   `RetryOptions.setDoNotRetry`.
 - Ambiguous ("refund pending at the PSP"): that is domain state, not an exception. Return it as a
-  result and wait for the outcome with a timer or a message (sessions 7–8).
+  result and wait for the outcome with a timer or a message (lessons 7–8).
 
 The default retry policy, if you set none (documented): unlimited attempts, first retry after 1 s,
 backoff 2.0, capped at 100 s between attempts. A bug that always throws is retried for days without
@@ -160,10 +160,10 @@ the stored response, a repeat while it is in progress gets a conflict, and a dif
 ## Lab
 
 ```bash
-mvn -q test -Dtest=S06RetriesAndFailuresTest
+mvn -q test -Dtest=L06RetriesAndFailuresTest
 ```
 
-[`S06RetriesAndFailuresTest`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/S06RetriesAndFailuresTest.java)
+[`L06RetriesAndFailuresTest`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/L06RetriesAndFailuresTest.java)
 has one activity backed by `FakePsp`, which a test tells to fail the first N calls with a 503 or
 every call with a closed card. Retry policy: 4 attempts, 1 s then x2.
 

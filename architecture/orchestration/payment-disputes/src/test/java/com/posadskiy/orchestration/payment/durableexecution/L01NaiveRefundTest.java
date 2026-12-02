@@ -9,14 +9,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Session 1 lab: the problem durable execution solves.
+ * Lesson 1 lab: the problem durable execution solves.
  *
  * <p>A refund written as plain Java, no framework. The "process" dies between two steps, and the
  * tests assert the bad outcome, so the failure stays visible.
  *
- * <p>Run: {@code mvn -q test -Dtest=S01NaiveRefundTest}
+ * <p>Run: {@code mvn -q test -Dtest=L01NaiveRefundTest}
  */
-class S01NaiveRefundTest {
+class L01NaiveRefundTest {
 
     /** Stand-in for the outside world: what the PSP paid out and what our ledger recorded. */
     static class World {

@@ -1,4 +1,4 @@
-# Session 7 — Durable timers
+# Lesson 7 — Durable timers
 
 How to wait 24 hours, or 30 days for evidence, without holding a thread, and the pattern behind
 most business deadlines: race an event against a timer.
@@ -43,7 +43,7 @@ Here the event is a **signal**: a message a client sends into a running workflow
 merchant uploaded evidence". It is a method annotated `@SignalMethod` on the workflow interface. The
 client calls it on a workflow stub, the server records `WorkflowExecutionSignaled`, and a worker
 runs the method inside the workflow. The handler only sets a field (`evidence = true`); the main
-code reacts. Session 8 covers signals and the other message types.
+code reacts. Lesson 8 covers signals and the other message types.
 
 Every business wait needs a deadline and a defined action when it expires. A wait without one
 leaks: the workflow stays open forever when the other party never answers.
@@ -80,7 +80,7 @@ timing wheel instead of a sorted table.
 
 - **Loops of sleeps grow the history.** A monthly statement loop
   (`while (true) { generate(); sleep(30 days); }`) is fine for years. The same loop every minute
-  hits the history limit within weeks. Long-lived loops need continue-as-new (session 9: end the
+  hits the history limit within weeks. Long-lived loops need continue-as-new (lesson 9: end the
   run and start a fresh one with the same ID and an empty history) or a Temporal Schedule, which
   starts a new workflow per tick (module 3.1).
 - **Polling loops instead of one timer.** `while (!evidence) sleep(1 hour)` creates hundreds of
@@ -123,10 +123,10 @@ what makes a workflow engine work.
 ## Lab
 
 ```bash
-mvn -q test -Dtest=S07TimersTest
+mvn -q test -Dtest=L07TimersTest
 ```
 
-[`S07TimersTest`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/S07TimersTest.java):
+[`L07TimersTest`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/L07TimersTest.java):
 
 - `sleepIsRecordedAsTimerStartedThenTimerFired`: reserve, sleep 24 h, release. Between the two
   activities the history has `TimerStarted` and `TimerFired`.

@@ -16,14 +16,14 @@ import static io.temporal.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_TASK_SCHEDU
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Session 5 lab (test part): the server never runs your code, so a workflow started while no
+ * Lesson 5 lab (test part): the server never runs your code, so a workflow started while no
  * worker is polling just waits in the task queue, and nothing is lost.
  *
- * <p>The other part of the session 5 lab is the crash script, {@code scripts/crash-lab.sh}.
+ * <p>The other part of the lesson 5 lab is the crash script, {@code scripts/crash-lab.sh}.
  *
- * <p>Run: {@code mvn -q test -Dtest=S05TasksWaitForWorkersTest}
+ * <p>Run: {@code mvn -q test -Dtest=L05TasksWaitForWorkersTest}
  */
-class S05TasksWaitForWorkersTest {
+class L05TasksWaitForWorkersTest {
 
     private static final String TASK_QUEUE = "s05-no-worker-yet";
     private static final String WORKFLOW_ID = "s05-started-before-worker";

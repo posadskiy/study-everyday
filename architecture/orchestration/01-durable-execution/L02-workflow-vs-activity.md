@@ -1,6 +1,6 @@
-# Session 2 — Workflow vs activity
+# Lesson 2 — Workflow vs activity
 
-Temporal splits your program into two kinds of code with opposite rules. This session explains why
+Temporal splits your program into two kinds of code with opposite rules. This lesson explains why
 the split exists, using the repository's real `RefundWorkflow`, and runs it on a real server.
 
 ## Setup
@@ -16,7 +16,7 @@ mvn -q spring-boot:run
 
 The dev server keeps state in memory; stopping it forgets everything, which is fine for labs.
 
-Five words you need now; later sessions go deeper:
+Five words you need now; later lessons go deeper:
 
 - **Server** (terminal 1) stores the state of every workflow and hands out work. It never runs your
   code.
@@ -24,7 +24,7 @@ Five words you need now; later sessions go deeper:
   code and reports results.
 - **Task queue** is a named list of work on the server that workers poll. Ours is
   `refund-task-queue`.
-- **Event history** is the server's append-only log of one workflow execution (session 3).
+- **Event history** is the server's append-only log of one workflow execution (lesson 3).
 - **Workflow ID** names an execution, e.g. `refund-s2-1`. Each start under an ID is a run, with its
   own run ID.
 
@@ -54,7 +54,7 @@ public RefundResult process(RefundRequest request) {
 }
 ```
 
-It reads like the naive refund from session 1, and that is the point: the code stays ordinary, and
+It reads like the naive refund from lesson 1, and that is the point: the code stays ordinary, and
 the engine makes it survive crashes.
 
 `activities` is not your implementation. It is a proxy. Calling `activities.validate(request)` does
@@ -64,7 +64,7 @@ workflow code only looks like it made a method call.
 
 `ActivityOptions` is the contract for how the engine handles each call: one attempt may take 30 s,
 at most 5 attempts, waits of 200, 400, 800, 1600 ms between them. The retrying is done by the
-engine, not by a loop in your code. Session 6 covers how to choose these numbers.
+engine, not by a loop in your code. Lesson 6 covers how to choose these numbers.
 
 ## Why there are two kinds of code
 
@@ -104,7 +104,7 @@ arguments, calls your Spring bean (`RefundActivitiesImpl`) with ordinary Java, a
 `RespondActivityTaskCompleted` or `Failed`. Timeouts and retries live on the server, not in the
 worker: the server holds a timer for start-to-close, and on failure or timeout schedules the next
 attempt with the retry policy's backoff. Nothing in the activity is recorded except its result, so
-side effects inside it (here, the fake PSP map in the JVM) are invisible to the engine; session 5
+side effects inside it (here, the fake PSP map in the JVM) are invisible to the engine; lesson 5
 exploits that.
 
 On the server, Frontend accepts the gRPC calls, History owns each workflow (hashed by workflow ID to
@@ -120,7 +120,7 @@ blocking calls into commands.
 
 - Non-deterministic code in a workflow works fine until the first replay, usually the next deploy.
   A logged `Instant.now()` is harmless; `if (Instant.now().getHour() > 17)` sends a replay down the
-  other branch (session 4).
+  other branch (lesson 4).
 - Activity granularity is a design choice. One activity should be one atomic unit of the system it
   calls: a ledger posting with three rows is one activity with one database transaction, not three
   activities that can stop between rows.
@@ -189,7 +189,7 @@ start is refused by default (`--id-reuse-policy` and `--id-conflict-policy` chan
 refund ID as workflow ID gives at most one running refund per ID. (2) It returns the stored PSP
 reference without calling again, but only in this JVM; another worker would call the PSP again. A
 real PSP must deduplicate on a key it stores. (3) The workflow stays Running with its first task
-waiting in the queue, and continues when the worker comes back (session 5).
+waiting in the queue, and continues when the worker comes back (lesson 5).
 
 Exercises:
 

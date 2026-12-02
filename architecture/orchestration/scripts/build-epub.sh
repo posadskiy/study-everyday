@@ -9,10 +9,10 @@
 # Send it to Kindle with https://www.amazon.com/sendtokindle (web, app or e-mail) - EPUB is accepted.
 #
 # What it does:
-#   - module README first, then S01..S10 in order, one chapter each;
-#   - links between sessions become links inside the book;
+#   - module README first, then L01..L10 in order, one chapter each;
+#   - links between lessons become links inside the book;
 #   - links to repository files (code, scripts, the main README) become plain text;
-#   - an appendix with the Java sources the sessions refer to (labs and RefundWorkflow), so you can
+#   - an appendix with the Java sources the lessons refer to (labs and RefundWorkflow), so you can
 #     do the "read the test and predict" step on the Kindle.
 #
 # Needs: pandoc (brew install pandoc), python3.
@@ -38,12 +38,12 @@ import pathlib, re, sys
 
 src, orch, work, no_code = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]), sys.argv[4] == "1"
 
-chapters = [src / "README.md"] + sorted(src.glob("S[0-9][0-9]-*.md"))
+chapters = [src / "README.md"] + sorted(src.glob("L[0-9][0-9]-*.md"))
 ids = {p.name: p.stem.lower() for p in chapters}
 ids["README.md"] = "module-overview"
 
 link = re.compile(r"(!?)\[([^\]]*)\]\(([^)\s]+)\)")
-code_refs = []  # repository files the sessions point at, in order of first mention
+code_refs = []  # repository files the lessons point at, in order of first mention
 
 def rewrite(m, here):
     bang, text, target = m.groups()
@@ -92,7 +92,7 @@ if not no_code and code_refs:
     # Main code first, then tests, each group in name order.
     code_refs.sort(key=lambda p: ("/test/" in str(p), p.name))
     out = ["# Appendix — the code {#appendix-code}", "",
-           "The Java sources the sessions refer to, as they are in the repository when this book was built.", ""]
+           "The Java sources the lessons refer to, as they are in the repository when this book was built.", ""]
     for f in code_refs:
         rel = f.relative_to(orch)
         out += [f"## {f.name}", "", f"`{rel}`", "", "```java", f.read_text(encoding="utf-8").rstrip(), "```", ""]

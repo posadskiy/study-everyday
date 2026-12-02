@@ -12,7 +12,7 @@ import java.time.Duration;
  * <p>{@code step("validate")} stands for "do the validate step" and returns {@code "validate:done"},
  * so a test can see which result went back to which call. A real interface has one method per
  * operation ({@code reserveFunds}, {@code submitToPsp}); one generic {@code step(String)} is used
- * here on purpose, because session 4 shows the bug it hides.
+ * here on purpose, because lesson 4 shows the bug it hides.
  */
 @ActivityInterface
 public interface StepActivities {

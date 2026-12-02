@@ -1,4 +1,4 @@
-# Session 9 — Child workflows and continue-as-new (skim)
+# Lesson 9 — Child workflows and continue-as-new (skim)
 
 Two tools for two pressures. Child workflows give a sub-process its own execution, history and
 lifecycle. Continue-as-new keeps one long-running workflow's history bounded. Read it, run the lab
@@ -124,10 +124,10 @@ None of the interview sources covers this topic. Practice questions:
 ## Lab
 
 ```bash
-mvn -q test -Dtest=S09ChildWorkflowsAndContinueAsNewTest
+mvn -q test -Dtest=L09ChildWorkflowsAndContinueAsNewTest
 ```
 
-[`S09ChildWorkflowsAndContinueAsNewTest`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/S09ChildWorkflowsAndContinueAsNewTest.java):
+[`L09ChildWorkflowsAndContinueAsNewTest`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/L09ChildWorkflowsAndContinueAsNewTest.java):
 
 - `parentFansOutToChildrenThatEachHaveTheirOwnHistory`: three evidence children run in parallel;
   the parent records three child starts; `evidence-item-1` has its own complete history.

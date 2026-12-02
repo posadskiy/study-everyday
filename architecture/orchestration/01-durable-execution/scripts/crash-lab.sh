@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Session 5 crash lab (module 1.1, S05 section 4): kill a worker in the middle of an activity and
+# Lesson 5 crash lab (module 1.1, L05 section 4): kill a worker in the middle of an activity and
 # watch a second worker take over.
 #
 # Needs: temporal CLI, Java 25 and Maven on PATH; port 7233 free (no other dev server running).

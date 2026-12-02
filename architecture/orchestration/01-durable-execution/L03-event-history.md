@@ -1,6 +1,6 @@
-# Session 3 — Event history
+# Lesson 3 — Event history
 
-The event history is the state of a workflow. This session covers what is in it, what is not, and
+The event history is the state of a workflow. This lesson covers what is in it, what is not, and
 how to read one during an incident.
 
 ## What it is
@@ -11,7 +11,7 @@ at any time; when memory and history disagree, history wins.
 
 It records everything that influenced the workflow's decisions: its input, every activity result,
 timer firings, incoming messages, results of child workflows, and time or random values taken
-through `Workflow.*`. (Timers, messages and child workflows get their own sessions: 7, 8 and 9.)
+through `Workflow.*`. (Timers, messages and child workflows get their own lessons: 7, 8 and 9.)
 
 ## How a history grows
 
@@ -19,7 +19,7 @@ Each step leaves three records. An activity call becomes `ActivityTaskScheduled`
 its input), `ActivityTaskStarted` (a worker picked it up) and `ActivityTaskCompleted` (the result).
 Between steps the workflow code itself runs, which also leaves three records:
 `WorkflowTaskScheduled`, `WorkflowTaskStarted`, `WorkflowTaskCompleted`. The start of the refund
-from session 2 looks like this:
+from lesson 2 looks like this:
 
 ```
  1  WorkflowExecutionStarted   input: the RefundRequest
@@ -41,7 +41,7 @@ something the workflow may care about happens: it started, an activity finished,
 message arrived. A worker takes the task, runs the code until it blocks again and answers with a
 list of **commands**: "schedule activity SubmitToPsp", "start a timer", "complete the workflow".
 The server turns each command into an **event** and appends it. Commands are what the code asks
-for; events are what got recorded. Replay (session 4) compares the two.
+for; events are what got recorded. Replay (lesson 4) compares the two.
 
 An event is a protobuf `HistoryEvent`: a dense `event_id` (1, 2, 3, ...), a time, a type and
 type-specific attributes. Events point at each other by ID: `ActivityTaskCompleted` carries the
@@ -71,7 +71,7 @@ and every append is one transaction ending in
   retries. You cannot reconstruct retries from the history; you need logs and metrics.
 - **The side effect itself.** The history says the PSP returned reference `psp-ab3b`, never that
   money moved.
-- **Queries.** Read-only questions to a workflow (session 8) leave no events.
+- **Queries.** Read-only questions to a workflow (lesson 8) leave no events.
 
 ## In production
 
@@ -85,7 +85,7 @@ and every append is one transaction ending in
   a field breaks them (versioning, module 1.4).
 - **Timestamps are a free profiler.** A long gap between `ActivityTaskScheduled` and
   `ActivityTaskStarted` means the task waited for a worker, or a worker died and the attempt timed
-  out (session 5).
+  out (lesson 5).
 
 ## Interview questions
 
@@ -120,10 +120,10 @@ and every append is one transaction ending in
 ## Lab
 
 ```bash
-mvn -q test -Dtest=S03EventHistoryTest
+mvn -q test -Dtest=L03EventHistoryTest
 ```
 
-[`S03EventHistoryTest`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/S03EventHistoryTest.java)
+[`L03EventHistoryTest`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/L03EventHistoryTest.java)
 runs
 [`ThreeStepWorkflow`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/ThreeStepWorkflow.java)
 (validate, reserve, psp) and has two tests:
@@ -153,7 +153,7 @@ number. In the Web UI, find the workflow's input and the duration of `SubmitToPs
 2. A colleague wants to add the customer's name and address to `RefundRequest` "so the
    notification activity has them". Argue against it and propose the alternative.
 3. Predict which new event types appear in the history when a workflow sleeps 5 minutes between
-   two activities. (Check in session 7.)
+   two activities. (Check in lesson 7.)
 
 ## Answers
 

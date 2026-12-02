@@ -1,4 +1,4 @@
-# Session 10 — Capstone
+# Lesson 10 — Capstone
 
 Build one feature into the real refund workflow with what you know, then answer the final questions
 without notes.
@@ -39,7 +39,7 @@ Tests to write, each with a one-line comment saying what it proves:
   history fails with a non-determinism error.
 
 The answer key is
-[`S10CapstoneReferenceTest`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/S10CapstoneReferenceTest.java):
+[`L10CapstoneReferenceTest`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/L10CapstoneReferenceTest.java):
 a test-scope copy of the workflow and the first five tests (it returns the status as a `String`
 instead of `RefundResult`). Open it after your version is green, or after 30 minutes stuck, and
 compare the design choices: where the cut-off is, the cost of the window, what `getStage()` returns
@@ -77,7 +77,7 @@ state; PSP webhook "refund settled"; support asks "has the customer been notifie
 
 ## Part 5: answer aloud, about a minute each
 
-These are the questions from sessions 1–9 that interview sources actually list, plus the core ones
+These are the questions from lessons 1–9 that interview sources actually list, plus the core ones
 any workflow-engine interview reaches. Answer before reading the short answer.
 
 1. [practice] A worker crashed in the middle of a payment step. What happens?
