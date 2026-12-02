@@ -13,9 +13,8 @@ Refunding 19.99 EUR in a real payment system:
 4. Post to the ledger: record the movement in your own books.
 5. Notify the customer.
 
-Steps 2 and 4 can share a transaction if they live in one database. The PSP never joins your
-transaction. So there is always a point where money has moved and your system has not recorded it
-yet. A process can die at exactly that point: a deploy, an OOM kill, a node eviction, `kill -9`.
+The PSP never joins your transaction. So there is always a point where money has moved and your
+system has not recorded it yet. A process can die at exactly that point: a deploy, an OOM kill, a node eviction, `kill -9`.
 From the code's point of view all of these are the same thing: execution stops at an arbitrary
 line and never resumes.
 
