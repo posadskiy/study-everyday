@@ -14,8 +14,7 @@ cd architecture/orchestration/payment-disputes
 mvn -q spring-boot:run
 ```
 
-(`./run-local.sh` does both in one terminal.) The dev server keeps state in memory; stopping it
-forgets everything, which is fine for labs.
+The dev server keeps state in memory; stopping it forgets everything, which is fine for labs.
 
 Five words you need now; later sessions go deeper:
 

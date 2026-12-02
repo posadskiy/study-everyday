@@ -11,11 +11,12 @@ redeploys, with AI agent steps bounded by code and human review (later phases).
 # All tests and labs — no Temporal server needed (in-process test server)
 mvn -q test
 
-# The stack: Temporal dev server + worker, UI on http://localhost:8233
-./run-local.sh
+# The stack: Temporal dev server (UI on http://localhost:8233), then the worker in a second terminal
+temporal server start-dev
+mvn -q spring-boot:run
 ```
 
-Needs Java 25, Maven 3.9+ and, for `run-local.sh`, the Temporal CLI (`brew install temporal`).
+Needs Java 25, Maven 3.9+ and, for the stack, the Temporal CLI (`brew install temporal`).
 CI runs `mvn test` on every push that touches this module.
 
 ## What is here
