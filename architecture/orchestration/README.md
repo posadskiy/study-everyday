@@ -91,7 +91,7 @@ and BPMN engines; learn the concept, use Temporal as the lab.
 > **Added 30 Nov 2026 (plan review):** CI from week one — GitHub Actions runs `mvn test` on every push, and the `payment-disputes` README
 > starts with the one command that runs the stack.
 
-> **Full course:** [01-durable-execution/](01-durable-execution/README.md) — ten two-hour sessions
+> **Full course:** [01-durable-execution/](01-durable-execution/README.md) — ten two-hour lessons
 > with explanations, runnable labs (tests and a real worker-crash script), exercises, checkpoint
 > questions and a capstone. The summary below is only the map.
 
@@ -108,24 +108,24 @@ adds KYC waits of days. Those use the same workflow, activity, timer and signal 
 are the subject of phases 2 and 3. One process, learned deeply, transfers; three processes sketched
 in parallel do not.
 
-**Sessions**
+**Lessons**
 
-| # | Session | Covers |
+| # | Lesson | Covers |
 |---|---|---|
-| 1 | [The problem](01-durable-execution/S01-the-problem.md) | Why a plain refund breaks; what any fix needs |
-| 2 | [Workflow vs activity](01-durable-execution/S02-workflow-vs-activity.md) | The split, stubs, determinism vs idempotency |
-| 3 | [Event history](01-durable-execution/S03-event-history.md) | Events, commands, workflow tasks, what is and is not recorded |
-| 4 | [Replay and determinism](01-durable-execution/S04-replay-and-determinism.md) | How replay works, violations, the replay test and its blind spot |
-| 5 | [Workers and the crash lab](01-durable-execution/S05-workers-and-the-crash-lab.md) | Task queues, polling, sticky queues, `kill -9` mid-activity |
-| 6 | [Activity failure and idempotency](01-durable-execution/S06-activity-failure-and-idempotency.md) | Retries, four timeouts, unknown outcomes, idempotency keys |
-| 7 | [Timers](01-durable-execution/S07-timers.md) | Durable sleep, event-or-deadline, long loops |
-| 8 | [Signals, queries, updates](01-durable-execution/S08-signals-queries-updates.md) | Semantics, validators, choosing |
-| 9 | [Child workflows and continue-as-new](01-durable-execution/S09-child-workflows-continue-as-new.md) | Fan-out, history budget, limits |
-| 10 | [Capstone](01-durable-execution/S10-capstone.md) | Build `getStage` + `cancel`; the three final-check items |
+| 1 | [The problem](01-durable-execution/L01-the-problem.md) | Why a plain refund breaks; what any fix needs |
+| 2 | [Workflow vs activity](01-durable-execution/L02-workflow-vs-activity.md) | The split, stubs, determinism vs idempotency |
+| 3 | [Event history](01-durable-execution/L03-event-history.md) | Events, commands, workflow tasks, what is and is not recorded |
+| 4 | [Replay and determinism](01-durable-execution/L04-replay-and-determinism.md) | How replay works, violations, the replay test and its blind spot |
+| 5 | [Workers and the crash lab](01-durable-execution/L05-workers-and-the-crash-lab.md) | Task queues, polling, sticky queues, `kill -9` mid-activity |
+| 6 | [Activity failure and idempotency](01-durable-execution/L06-activity-failure-and-idempotency.md) | Retries, four timeouts, unknown outcomes, idempotency keys |
+| 7 | [Timers](01-durable-execution/L07-timers.md) | Durable sleep, event-or-deadline, long loops |
+| 8 | [Signals, queries, updates](01-durable-execution/L08-signals-queries-updates.md) | Semantics, validators, choosing |
+| 9 | [Child workflows and continue-as-new](01-durable-execution/L09-child-workflows-continue-as-new.md) | Fan-out, history budget, limits |
+| 10 | [Capstone](01-durable-execution/L10-capstone.md) | Build `getStage` + `cancel`; the three final-check items |
 
 **Build:** `RefundWorkflow` — validate → reserve funds → call the PSP refund API (mock) → post ledger
 entries → notify. Activities as Spring beans; a worker app with Spring Boot. *(Started in
-[payment-disputes/](payment-disputes/).)* Add a `getStage()` query and a `cancel` signal (session 10).
+[payment-disputes/](payment-disputes/).)* Add a `getStage()` query and a `cancel` signal (lesson 10).
 
 **Sources:** learn.temporal.io courses *Temporal 101* and *102* (Java); docs "Workflows",
 "Activities", "Event History"; `temporalio/samples-java`.

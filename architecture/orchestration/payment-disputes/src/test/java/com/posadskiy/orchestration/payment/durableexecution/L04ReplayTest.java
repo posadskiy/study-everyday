@@ -19,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Session 4 lab: replay a recorded history against workflow code.
+ * Lesson 4 lab: replay a recorded history against workflow code.
  *
  * <p>Every test first runs the original {@link ThreeStepWorkflow} (validate, reserve, psp) and
  * records its 23-event history. Then it replays that history with {@link WorkflowReplayer}: the
@@ -27,9 +27,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * replay does; replaying against changed code (the nested classes at the bottom) shows which
  * changes the SDK catches and which it does not.
  *
- * <p>Run: {@code mvn -q test -Dtest=S04ReplayTest}
+ * <p>Run: {@code mvn -q test -Dtest=L04ReplayTest}
  */
-class S04ReplayTest {
+class L04ReplayTest {
 
     private static final String TASK_QUEUE = "s04-replay";
 

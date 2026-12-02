@@ -20,13 +20,13 @@ import static io.temporal.api.enums.v1.EventType.EVENT_TYPE_ACTIVITY_TASK_STARTE
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Session 3 lab: what the event history contains, and what it does not.
+ * Lesson 3 lab: what the event history contains, and what it does not.
  *
  * <p>Runs {@link ThreeStepWorkflow} (validate, reserve, psp) on Temporal's in-process test server.
  *
- * <p>Run: {@code mvn -q test -Dtest=S03EventHistoryTest}
+ * <p>Run: {@code mvn -q test -Dtest=L03EventHistoryTest}
  */
-class S03EventHistoryTest {
+class L03EventHistoryTest {
 
     private static final String TASK_QUEUE = "s03-history";
 

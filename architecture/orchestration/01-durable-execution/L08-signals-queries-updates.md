@@ -1,4 +1,4 @@
-# Session 8 — Signals, queries, updates
+# Lesson 8 — Signals, queries, updates
 
 A dispute workflow runs for up to 30 days. Meanwhile the outside world wants to tell it something
 ("evidence uploaded"), ask it something ("what stage?"), and ask it to do something and answer
@@ -84,7 +84,7 @@ gap.
   in a database).
 - **Returning internal mutable state from a query.** Return copies.
 - **Many signals grow the history**; a workflow that receives thousands needs continue-as-new
-  (session 9).
+  (lesson 9).
 
 ## Interview questions
 
@@ -125,11 +125,11 @@ so treat questions 2–5 as practice.
 ## Lab
 
 ```bash
-mvn -q test -Dtest=S08SignalQueryUpdateTest
+mvn -q test -Dtest=L08SignalQueryUpdateTest
 ```
 
 In
-[`S08SignalQueryUpdateTest`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/S08SignalQueryUpdateTest.java),
+[`L08SignalQueryUpdateTest`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/L08SignalQueryUpdateTest.java),
 a review case waits up to 7 days for approval:
 
 - `signalChangesStateAndIsRecordedInHistory`: two signals, two `WorkflowExecutionSignaled` events.

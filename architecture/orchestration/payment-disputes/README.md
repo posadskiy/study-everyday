@@ -23,7 +23,7 @@ CI runs `mvn test` on every push that touches this module.
 
 | Phase | State | What |
 |---|---|---|
-| 1. Correctness in an engine | In progress — module 1.1 | `RefundWorkflow`: validate → reserve → PSP → ledger → notify; idempotent PSP mock; labs in `src/test/.../durableexecution/` (`S01…` to `S10…`, one per session) |
+| 1. Correctness in an engine | In progress — module 1.1 | `RefundWorkflow`: validate → reserve → PSP → ledger → notify; idempotent PSP mock; labs in `src/test/.../durableexecution/` (`L01…` to `L10…`, one per lesson) |
 | 2. Agent and human steps | — | Dispute workflow, evidence agent, review queue, eval gate |
 | 3. Production | — | Kafka triggers, dashboard, versioned deploys, BPMN drawing and ADR |
 

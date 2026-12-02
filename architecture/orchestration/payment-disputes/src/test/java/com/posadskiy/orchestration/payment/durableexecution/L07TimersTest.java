@@ -24,14 +24,14 @@ import static io.temporal.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_EXECUTION_S
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Session 7 lab: durable timers.
+ * Lesson 7 lab: durable timers.
  *
  * <p>A 24-hour sleep and a 30-day deadline, both finished in milliseconds because the test
  * server skips time when every workflow is just waiting.
  *
- * <p>Run: {@code mvn -q test -Dtest=S07TimersTest}
+ * <p>Run: {@code mvn -q test -Dtest=L07TimersTest}
  */
-class S07TimersTest {
+class L07TimersTest {
 
     private static final String TASK_QUEUE = "s07-timers";
 
@@ -62,7 +62,7 @@ class S07TimersTest {
         @WorkflowMethod
         String run(String chargebackId);
 
-        /** A message from outside into the running workflow (session 7 section 3, in depth in session 8). */
+        /** A message from outside into the running workflow (lesson 7 section 3, in depth in lesson 8). */
         @SignalMethod
         void evidenceReceived();
 

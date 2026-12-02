@@ -28,7 +28,7 @@ Implementation of the **230 h learning plan** (re-based 30 Nov 2026 from 320 h) 
 ```
 architecture/orchestration/
   README.md           ← learning guide: every topic explained, final checks
-  01-durable-execution/ ← full 20 h course for module 1.1 (10 sessions + crash-lab script)
+  01-durable-execution/ ← full 20 h course for module 1.1 (10 lessons + crash-lab script)
   HANDOFF.md          ← this file
   START_HERE.md       ← current module + commands
   payment-disputes/   ← Spring Boot + Temporal (Phase 1.1 started)
@@ -38,7 +38,7 @@ architecture/orchestration/
 
 | Module | State | Next |
 |---|---|---|
-| **1.1 Durable execution model** | **Course written** — [01-durable-execution/](01-durable-execution/README.md), labs in `durableexecution/` (one `S0N…Test` per session), `crash-lab.sh` | Learner works through S01–S08 and S10 (S09 skim). Write 1.2 only after the 1.1 final check passes |
+| **1.1 Durable execution model** | **Course written** — [01-durable-execution/](01-durable-execution/README.md), labs in `durableexecution/` (one `L0N…Test` per lesson), `crash-lab.sh` | Learner works through L01–L08 and L10 (L09 skim). Write 1.2 only after the 1.1 final check passes |
 | 1.2 Failure semantics | Not started | Fault-injecting PSP mock, unknown-outcome lookup, late-webhook case, retry tuning, time-skipping tests |
 | 1.3 Sagas / ledger | Not started | Compensation path, append-only ledger, partial refunds under a lock, ledger invariant tests, reconciliation check |
 | 1.4 Determinism / versioning | Not started | `getVersion` exercise, replay tests |

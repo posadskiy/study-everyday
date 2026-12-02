@@ -1,4 +1,4 @@
-# Session 4 — Replay and determinism
+# Lesson 4 — Replay and determinism
 
 What a worker does with a history it has never seen, why that forces determinism on workflow code,
 which code changes the SDK catches, and the one it silently lets through.
@@ -32,7 +32,7 @@ So workflow code runs many times per execution; activities run once per attempt.
 Replay from the first event is the expensive path. A worker keeps executions it has worked on in a
 cache, and the server sends the next task of an execution to the same worker through a per-worker
 "sticky" queue, with only the new events. Full replay happens when the cache is cold: after a
-restart or deploy, after cache eviction, or when another worker takes over (session 5).
+restart or deploy, after cache eviction, or when another worker takes over (lesson 5).
 
 ## The determinism contract
 
@@ -48,8 +48,8 @@ What breaks it:
 - I/O: HTTP, database, files, reading config or feature flags. Put it in an activity so the value
   is recorded.
 - Threads and real waiting: `Thread.sleep`, `new Thread`, executors, `CompletableFuture`. Use
-  `Workflow.sleep` (a durable timer, session 7) and `Async.function`, which runs a call in parallel
-  and returns a `Promise`, the SDK's deterministic future (session 9).
+  `Workflow.sleep` (a durable timer, lesson 7) and `Async.function`, which runs a call in parallel
+  and returns a `Promise`, the SDK's deterministic future (lesson 9).
 - Iteration order that is not stable: issuing commands while iterating a `HashMap` or `HashSet`.
   Use sorted or insertion-ordered collections.
 - Static mutable state shared between executions.
@@ -133,7 +133,7 @@ every command the code emits.
 - **Not every change is breaking.** Changing an activity's implementation, a log line, or code
   after the last point any open execution has reached is safe. Changing the order, number or type
   of commands before that point is not.
-- **Long histories make replay slow**, and replay happens after every deploy (session 9).
+- **Long histories make replay slow**, and replay happens after every deploy (lesson 9).
 
 ## Interview questions
 
@@ -175,10 +175,10 @@ every command the code emits.
 ## Lab
 
 ```bash
-mvn -q test -Dtest=S04ReplayTest
+mvn -q test -Dtest=L04ReplayTest
 ```
 
-[`S04ReplayTest`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/S04ReplayTest.java)
+[`L04ReplayTest`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/L04ReplayTest.java)
 runs the original `ThreeStepWorkflow` once and records its history, then replays it with
 `WorkflowReplayer` (the SDK's "act like a fresh worker that gets this history") against one version
 of the code per test. The changed versions are nested classes at the bottom, each with a comment

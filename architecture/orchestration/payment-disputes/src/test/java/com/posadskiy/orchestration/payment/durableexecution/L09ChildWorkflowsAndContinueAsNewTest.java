@@ -30,11 +30,11 @@ import static io.temporal.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_EXECUTION_S
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Session 9 lab: child workflows (fan-out) and continue-as-new (bounded history).
+ * Lesson 9 lab: child workflows (fan-out) and continue-as-new (bounded history).
  *
- * <p>Run: {@code mvn -q test -Dtest=S09ChildWorkflowsAndContinueAsNewTest}
+ * <p>Run: {@code mvn -q test -Dtest=L09ChildWorkflowsAndContinueAsNewTest}
  */
-class S09ChildWorkflowsAndContinueAsNewTest {
+class L09ChildWorkflowsAndContinueAsNewTest {
 
     private static final String TASK_QUEUE = "s09-children";
 

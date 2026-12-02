@@ -27,7 +27,7 @@ import static io.temporal.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_EXECUTION_S
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Session 10: reference solution for the capstone. Open it only after your own version is green,
+ * Lesson 10: reference solution for the capstone. Open it only after your own version is green,
  * or after 30 minutes stuck.
  *
  * <p>A copy of the refund workflow with a {@code getStage()} query and a {@code cancel} signal that
@@ -36,9 +36,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code String}; your version should return {@code RefundResult} with a new {@code CANCELLED} status.
  * Test names follow the acceptance table in S10; {@code breakingChangeIsDetected} is left for you.
  *
- * <p>Run: {@code mvn -q test -Dtest=S10CapstoneReferenceTest}
+ * <p>Run: {@code mvn -q test -Dtest=L10CapstoneReferenceTest}
  */
-class S10CapstoneReferenceTest {
+class L10CapstoneReferenceTest {
 
     private static final String TASK_QUEUE = "s10-capstone";
     private static final RefundRequest REQUEST = new RefundRequest("r-1", "p-1", 1999, "EUR");
@@ -164,7 +164,7 @@ class S10CapstoneReferenceTest {
         CancellableRefundWorkflow workflow = startRefund("s10-stage");
 
         assertThat(resultOf(workflow)).isEqualTo("COMPLETED");
-        assertThat(workflow.getStage()).isEqualTo("COMPLETED");  // query on a finished workflow (session 8)
+        assertThat(workflow.getStage()).isEqualTo("COMPLETED");  // query on a finished workflow (lesson 8)
     }
 
     @Test

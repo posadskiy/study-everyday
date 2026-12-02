@@ -1,7 +1,7 @@
-# Session 1 — The problem: why a plain refund breaks
+# Lesson 1 — The problem: why a plain refund breaks
 
 A refund has five steps. They run in different systems, and these systems cannot commit together.
-This session shows the two failures that come from this. Then it lists what any fix must give you.
+This lesson shows the two failures that come from this. Then it lists what any fix must give you.
 
 ## Five steps, no shared transaction
 
@@ -40,7 +40,7 @@ already run, because that knowledge lived in the process that died.
 - **Durable execution.** Examples: Temporal, Restate, Azure Durable Functions. Step Functions,
   Camunda and Conductor solve the same problem with a state machine or a diagram instead of code.
   You write the steps as normal code. The engine records each finished step and continues the code
-  after a crash. The price: a new mental model, and rules for what workflow code may do (sessions
+  after a crash. The price: a new mental model, and rules for what workflow code may do (lessons
   2–4).
 
 Whatever tool you pick, the fix needs four properties:
@@ -53,7 +53,7 @@ Whatever tool you pick, the fix needs four properties:
 Look at what is not on the list: "each step runs exactly once". No engine can promise this for a
 call to an external system. Say the request was sent and the response was lost. The engine can
 retry, and maybe pay twice. Or it can give up, and maybe never pay. Durable execution gives you
-at-least-once steps. You make them safe with idempotency keys (session 6).
+at-least-once steps. You make them safe with idempotency keys (lesson 6).
 
 ## Under the hood
 
@@ -90,7 +90,7 @@ The old worker's writes then fail.
 
 Temporal adds more on top of this sketch. A waiting workflow holds no thread and no lease. Progress
 is split into short tasks, and queues hand them out. Waits become timers on the server. Messages go
-into the same log. The log is sharded across servers. Sessions 2–9 cover these parts one by one.
+into the same log. The log is sharded across servers. Lessons 2–9 cover these parts one by one.
 
 ## In production
 
@@ -101,7 +101,7 @@ Most teams already run the cron-and-status-column design. Its typical incidents:
 - A row is stuck in a middle status, and nobody notices.
 - Nobody can say how a row got into its current status.
 
-Each of these comes back in a later session, as something the engine handles for you.
+Each of these comes back in a later lesson, as something the engine handles for you.
 
 ## Interview questions
 
@@ -129,12 +129,12 @@ Each of these comes back in a later session, as something the engine handles for
 
 ## Lab
 
-[`S01NaiveRefundTest`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/S01NaiveRefundTest.java)
+[`L01NaiveRefundTest`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/L01NaiveRefundTest.java)
 is plain Java, with no framework. A `World` object plays the PSP and the ledger. An exception plays
 the process dying. Both tests assert the bad outcome.
 
 ```bash
-mvn -q test -Dtest=S01NaiveRefundTest
+mvn -q test -Dtest=L01NaiveRefundTest
 ```
 
 Then change the code. Throw the changes away afterwards.

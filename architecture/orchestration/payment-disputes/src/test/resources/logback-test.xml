@@ -1,5 +1,5 @@
 <!-- Test logging: keep lab output readable. Temporal logs every failed activity attempt and every
-     replay failure with a full stack trace; the labs cause those on purpose (sessions 4 and 6), so
+     replay failure with a full stack trace; the labs cause those on purpose (lessons 4 and 6), so
      only errors from Temporal and its gRPC transport are shown. -->
 <configuration>
     <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">

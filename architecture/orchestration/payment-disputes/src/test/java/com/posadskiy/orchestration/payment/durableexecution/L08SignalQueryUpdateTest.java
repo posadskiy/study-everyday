@@ -30,15 +30,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Session 8 lab: signal, query and update on one running workflow.
+ * Lesson 8 lab: signal, query and update on one running workflow.
  *
  * <p>A review case waits up to 7 days for approval. Evidence arrives as a signal, anyone can ask
  * for the stage with a query, and a reviewer approves with an update that returns an answer and
  * is checked by a validator first.
  *
- * <p>Run: {@code mvn -q test -Dtest=S08SignalQueryUpdateTest}
+ * <p>Run: {@code mvn -q test -Dtest=L08SignalQueryUpdateTest}
  */
-class S08SignalQueryUpdateTest {
+class L08SignalQueryUpdateTest {
 
     private static final String TASK_QUEUE = "s08-messages";
     private static final String WORKFLOW_ID = "s08-review-case";

@@ -30,15 +30,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Session 6 lab: what the engine does when an activity fails.
+ * Lesson 6 lab: what the engine does when an activity fails.
  *
  * <p>One activity, a fake PSP that can fail on purpose. Shows automatic retries and the attempt
  * counter, a non-retryable failure, the retry limit, a workflow that handles the failure itself,
  * and what each of them leaves in the history.
  *
- * <p>Run: {@code mvn -q test -Dtest=S06RetriesAndFailuresTest}
+ * <p>Run: {@code mvn -q test -Dtest=L06RetriesAndFailuresTest}
  */
-class S06RetriesAndFailuresTest {
+class L06RetriesAndFailuresTest {
 
     private static final String TASK_QUEUE = "s06-retries";
     private static final int MAXIMUM_ATTEMPTS = 4;

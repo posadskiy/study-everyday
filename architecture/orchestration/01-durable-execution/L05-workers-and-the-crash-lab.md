@@ -1,7 +1,7 @@
-# Session 5 — Workers, task queues and a real crash
+# Lesson 5 — Workers, task queues and a real crash
 
 Which process does what, how work reaches a worker, and what happens when you `kill -9` a worker in
-the middle of the PSP call. The crash lab is the centre of the module: everything in sessions 2–4
+the middle of the PSP call. The crash lab is the centre of the module: everything in lessons 2–4
 shows up in its output.
 
 ## Server, worker, client
@@ -104,10 +104,10 @@ What it shows:
   came from the history.
 - `submitToPsp` ran twice. The first attempt died inside the call; the server retried it on worker
   2. The fake PSP is a map in each JVM, so worker 2 knew nothing about the first attempt. A real PSP
-  may already have paid. Only an idempotency key the PSP stores prevents a double refund (session 6).
+  may already have paid. Only an idempotency key the PSP stores prevents a double refund (lesson 6).
 - Recovery took 31 s, which is the activity's `startToCloseTimeout` of 30 s. The server cannot tell
   a slow worker from a dead one, so it waits for the attempt to time out, then schedules the next
-  one. Recovery time after a crash mid-activity is your timeout. Heartbeats shorten it (session 6).
+  one. Recovery time after a crash mid-activity is your timeout. Heartbeats shorten it (lesson 6).
 - The crash left no event of its own: the history looks like a normal run with a 31 s gap between
   events 17 and 18. The killed attempt was never written.
 - Nobody ran recovery code. Worker 2 just started polling, and the workflow was never "failed".
@@ -130,7 +130,7 @@ What it shows:
 ## Interview questions
 
 1. [practice] A worker loses its in-memory state after an activity completed. How does another
-   worker continue without charging the customer again? (Same question as session 4; here, explain
+   worker continue without charging the customer again? (Same question as lesson 4; here, explain
    it with the crash lab.)
 
    *Answer.* The server gives the next workflow task to another worker with the full history. That
@@ -166,10 +166,10 @@ What it shows:
 Part A, no server:
 
 ```bash
-mvn -q test -Dtest=S05TasksWaitForWorkersTest
+mvn -q test -Dtest=L05TasksWaitForWorkersTest
 ```
 
-[`S05TasksWaitForWorkersTest`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/S05TasksWaitForWorkersTest.java)
+[`L05TasksWaitForWorkersTest`](../payment-disputes/src/test/java/com/posadskiy/orchestration/payment/durableexecution/L05TasksWaitForWorkersTest.java)
 starts a workflow before any worker polls. The history has two events, `WorkflowExecutionStarted`
 and `WorkflowTaskScheduled`, and no activity has run. Then the worker starts and the workflow
 completes normally.
