@@ -83,11 +83,34 @@ gap.
 
 1. [design] A carrier webhook says a package was delivered. How does it reach the running order
    workflow, and what is recorded?
+
+   *Answer.* The webhook handler sends a signal to the workflow, addressed by workflow ID (often
+   signal-with-start). The server records `WorkflowExecutionSignaled` with the payload; the handler
+   sets state and the workflow continues. Because the webhook may be retried, the handler must be
+   idempotent.
+
 2. [core] Signal, query or update for: customer adds evidence; dashboard shows dispute status;
    reviewer approves and the UI must show the new state?
+
+   *Answer.* Signal (one-way, recorded, no answer needed); query (read-only, nothing recorded, or a
+   read model at scale); update (changes state and returns the result, with validation).
+
 3. [core] Why is "send a signal, then query" racy?
+
+   *Answer.* The signal returns when the server accepted it, not when the workflow processed it;
+   the query can read the state from before.
+
 4. [core] A client's signal call timed out. What do you do, and what must the handler guarantee?
+
+   *Answer.* Retry the signal. The handler must tolerate duplicates, for example by deduplicating
+   on an ID in the payload. If the workflow has completed, the signal fails, and the caller has to
+   handle that case.
+
 5. [core] Why validate in an update validator rather than in a signal handler?
+
+   *Answer.* A validator rejects before acceptance: no event recorded, no state change, and the
+   caller gets the error synchronously. A signal is recorded whether or not the handler likes it,
+   and the sender never learns it was rejected.
 
 The design article covers signals only. None of the interview sources asks about queries or updates,
 so treat questions 2–5 as practice.
@@ -126,23 +149,6 @@ fails before that.
    "refund settled"; a compliance job checks whether a dispute is still open.
 
 ## Answers
-
-Interview:
-
-1. The webhook handler sends a signal to the workflow, addressed by workflow ID (often
-   signal-with-start). The server records `WorkflowExecutionSignaled` with the payload; the handler
-   sets state and the workflow continues. Because the webhook may be retried, the handler must be
-   idempotent.
-2. Signal (one-way, recorded, no answer needed); query (read-only, nothing recorded, or a read model
-   at scale); update (changes state and returns the result, with validation).
-3. The signal returns when the server accepted it, not when the workflow processed it; the query can
-   read the state from before.
-4. Retry the signal. The handler must tolerate duplicates, for example by deduplicating on an ID in
-   the payload. If the workflow has completed, the signal fails, and the caller has to handle that
-   case.
-5. A validator rejects before acceptance: no event recorded, no state change, and the caller gets
-   the error synchronously. A signal is recorded whether or not the handler likes it, and the sender
-   never learns it was rejected.
 
 Exercises:
 

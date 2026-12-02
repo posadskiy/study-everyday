@@ -83,9 +83,25 @@ fan-outs grow a history; continue-as-new cuts it, child workflows spread it acro
 None of the interview sources covers this topic. Practice questions:
 
 1. [core] Child workflow or activity: what does a child have that an activity does not?
+
+   *Answer.* Its own ID, history, retries and timeouts, and workflow logic: waits, timers,
+   messages, its own children. An activity is one action with a result.
+
 2. [core] Why must child workflow IDs be deterministic?
+
+   *Answer.* The parent's code is replayed and retried; random IDs would start duplicates. A
+   deterministic ID makes the start idempotent.
+
 3. [core] What survives continue-as-new, and what does not?
+
+   *Answer.* The workflow ID and the arguments passed. Not the history, field state, timers or
+   pending handlers.
+
 4. [core] A payout batch has 2 million items. How do you structure it?
+
+   *Answer.* A parent that fans out to children in waves, each child handling a range of items and
+   continuing-as-new every few hundred items, with cursors (not item lists) as state, and IDs
+   derived from the batch and range.
 
 ## Lab
 
@@ -100,15 +116,3 @@ mvn -q test -Dtest=S09ChildWorkflowsAndContinueAsNewTest
 - `continueAsNewSplitsALongJobIntoRunsWithShortHistories`: eight payouts, three per run. The first
   run's history holds only its three payouts and ends with `WorkflowExecutionContinuedAsNew`;
   `getResult` follows the chain to the last run, which has a different run ID.
-
-## Answers
-
-1. Its own ID, history, retries and timeouts, and workflow logic: waits, timers, messages, its own
-   children. An activity is one action with a result.
-2. The parent's code is replayed and retried; random IDs would start duplicates. A deterministic ID
-   makes the start idempotent.
-3. The workflow ID and the arguments passed. Not the history, field state, timers or pending
-   handlers.
-4. A parent that fans out to children in waves, each child handling a range of items and
-   continuing-as-new every few hundred items, with cursors (not item lists) as state, and IDs
-   derived from the batch and range.

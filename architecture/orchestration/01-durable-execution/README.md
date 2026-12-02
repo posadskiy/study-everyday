@@ -2,8 +2,8 @@
 
 Ten short sessions on how Temporal, and durable execution in general, keeps a multi-step money
 process correct when processes die, calls fail and code changes. Each session explains the idea,
-what happens under the hood and what goes wrong in production, then gives interview questions, a
-lab and a few exercises. Answers are at the end of each session.
+what happens under the hood and what goes wrong in production, then gives interview questions
+with short answers, a lab and a few exercises. Lab and exercise answers are at the end.
 
 It assumes you know transactions, queues and retries, and have not used a workflow engine.
 

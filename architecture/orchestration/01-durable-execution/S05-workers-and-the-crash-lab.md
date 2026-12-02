@@ -124,10 +124,34 @@ What it shows:
 1. [practice] A worker loses its in-memory state after an activity completed. How does another
    worker continue without charging the customer again? (Same question as session 4; here, explain
    it with the crash lab.)
+
+   *Answer.* The server gives the next workflow task to another worker with the full history. That
+   worker replays the workflow code; completed activity results come from the history, so the
+   charge is not repeated. Only an activity that was in flight runs again, which is why it needs an
+   idempotency key.
+
 2. [design] Your Temporal cluster is slow. Will adding workers help?
+
+   *Answer.* Only if the bottleneck is executing your code (high schedule-to-start latency, busy
+   workers). If the History service or the database is saturated, more workers add load, not
+   throughput.
+
 3. [guide] How do task queues and workers scale, and how would you isolate a slow dependency?
+
+   *Answer.* Add worker processes polling the same queue to scale, without code changes. Isolate a
+   slow or rate-limited dependency on its own task queue with its own workers and rate limit, so
+   its backlog does not delay other work.
+
 4. [core] What happens to a started workflow when no worker polls its queue?
+
+   *Answer.* It stays Running with its first workflow task waiting in the queue, and proceeds when
+   a worker starts polling. Nothing is lost.
+
 5. [core] Why does a worker crash in the middle of an activity cost about one start-to-close timeout?
+
+   *Answer.* The server cannot tell a dead worker from a slow one. Without heartbeats it learns
+   about the loss only when the attempt's start-to-close timeout expires, and then schedules a
+   retry.
 
 ## Lab
 
@@ -159,22 +183,6 @@ Part B is the crash lab above. Then change it:
    on it, and narrate what worker 2 does during replay.
 
 ## Answers
-
-Interview:
-
-1. The server gives the next workflow task to another worker with the full history. That worker
-   replays the workflow code; completed activity results come from the history, so the charge is
-   not repeated. Only an activity that was in flight runs again, which is why it needs an
-   idempotency key.
-2. Only if the bottleneck is executing your code (high schedule-to-start latency, busy workers). If
-   the History service or the database is saturated, more workers add load, not throughput.
-3. Add worker processes polling the same queue to scale, without code changes. Isolate a slow or
-   rate-limited dependency on its own task queue with its own workers and rate limit, so its
-   backlog does not delay other work.
-4. It stays Running with its first workflow task waiting in the queue, and proceeds when a worker
-   starts polling. Nothing is lost.
-5. The server cannot tell a dead worker from a slow one. Without heartbeats it learns about the loss
-   only when the attempt's start-to-close timeout expires, and then schedules a retry.
 
 Lab: (1) every attempt longer than the timeout is cut off and retried while the old call may still
 complete at the PSP, so a too-small timeout causes duplicate calls without any crash; set it above

@@ -112,9 +112,26 @@ exploits that weakness.
 ## Interview questions
 
 1. [guide] Where do side effects go in a durable workflow, and why?
+
+   *Answer.* In activities. Workflow code is re-executed on every replay, so a side effect there
+   would repeat, and a value read from the world could differ and change the workflow's decisions.
+   An activity's result is recorded once and replayed from the history.
+
 2. [design] When would you not use Temporal for a background job?
+
+   *Answer.* A simple fire-and-forget job with no multi-step state (a queue such as SQS is enough),
+   or streaming (Kafka). Temporal earns its cost when a process has several steps, waits, retries
+   and must survive crashes.
+
 3. [core] What is the object `Workflow.newActivityStub` returns, and what does calling it do?
+
+   *Answer.* A proxy. A call records a request to schedule that activity and blocks until the
+   result is in the history.
+
 4. [core] Where do workflow code and activity code run? Does the server run either?
+
+   *Answer.* Both on your workers. The server stores histories and queues tasks and never executes
+   your code.
 
 ## Lab
 
@@ -149,18 +166,6 @@ Then predict, and try:
    between the first and second row mean?
 
 ## Answers
-
-Interview:
-
-1. In activities. Workflow code is re-executed on every replay, so a side effect there would repeat,
-   and a value read from the world could differ and change the workflow's decisions. An activity's
-   result is recorded once and replayed from the history.
-2. A simple fire-and-forget job with no multi-step state (a queue such as SQS is enough), or
-   streaming (Kafka). Temporal earns its cost when a process has several steps, waits, retries and
-   must survive crashes.
-3. A proxy. A call records a request to schedule that activity and blocks until the result is in
-   the history.
-4. Both on your workers. The server stores histories and queues tasks and never executes your code.
 
 Lab: (1) after the first run completed, the same ID started a new run; while a run is open, the
 start is refused by default (`--id-reuse-policy` and `--id-conflict-policy` change this). Using the

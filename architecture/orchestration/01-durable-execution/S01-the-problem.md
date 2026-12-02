@@ -64,9 +64,26 @@ is. Each of these comes back in a later session as something the engine handles 
 ## Interview questions
 
 1. [guide] How would you make a multi-step payment process survive a process restart?
+
+   *Answer.* Persist progress after every step outside the process, resume from it after a restart,
+   and make each step safe to repeat (idempotency keys), because the step in flight at the crash
+   may run again.
+
 2. [practice] "Temporal gives exactly-once payments." What is wrong with that answer?
+
+   *Answer.* Durable orchestration cannot make an external endpoint transactional. When a PSP
+   call's result is unknown, the engine retries; only an idempotency key on the PSP side stops a
+   second payment. The honest claim is at-least-once execution plus idempotent steps.
+
 3. [core] Why can't a database transaction make a refund atomic?
+
+   *Answer.* The PSP does not take part in your transaction. You can make your own writes atomic,
+   never "money left the PSP" together with "row written in our database".
+
 4. [core] In the "retry everything" failure, what exactly did the retry not know?
+
+   *Answer.* That the PSP step had already happened. Its only record was in memory of the process
+   that died. Moving that record out of the process is what durable execution is for.
 
 ## Lab
 
@@ -94,15 +111,3 @@ Then change it (and throw the changes away afterwards):
    your interview story for module 3.
 2. A team runs the status-column design for 50 flows across 3 teams. Name the three incidents you
    expect first and what each would need (locking, leases, timeouts, alerting).
-
-## Answers
-
-1. Persist progress after every step outside the process, resume from it after a restart, and make
-   each step safe to repeat (idempotency keys), because the step in flight at the crash may run again.
-2. Durable orchestration cannot make an external endpoint transactional. When a PSP call's result is
-   unknown, the engine retries; only an idempotency key on the PSP side stops a second payment. The
-   honest claim is at-least-once execution plus idempotent steps.
-3. The PSP does not take part in your transaction. You can make your own writes atomic, never
-   "money left the PSP" together with "row written in our database".
-4. That the PSP step had already happened. Its only record was in memory of the process that died.
-   Moving that record out of the process is what durable execution is for.

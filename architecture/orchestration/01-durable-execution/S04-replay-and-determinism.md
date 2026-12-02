@@ -113,13 +113,38 @@ change, even when replay passes.
 
 1. [guide] Which values can workflow code not read directly, and why? (The guide names wall-clock
    time, random numbers and map iteration order.)
+
+   *Answer.* Wall-clock time, randomness, iteration order of unordered collections, and any I/O. On
+   replay they return different values, the code takes a different branch, and the commands no
+   longer match the history. Use the `Workflow.*` equivalents or an activity, so the value is
+   recorded.
+
 2. [practice] A worker lost its memory after an activity completed. How does another worker
    continue without charging the customer again?
+
+   *Answer.* It replays the workflow code from the history. The completed activity's result is
+   served from the history, so the activity is not called again; the workflow continues from the
+   first step that has no result.
+
 3. [practice] Version A charges immediately. Version B waits one second, then charges. Both pass
    tests when started fresh. Is the deploy safe?
+
+   *Answer.* No. Old executions that already charged have `ActivityTaskScheduled` (charge) where
+   the new code issues a start-timer command: non-determinism error at that event. Guard the change
+   with versioning (`Workflow.getVersion` in Java, `patched` in other SDKs) so old histories take
+   the old path.
+
 4. [practice] A teammate says that after a non-determinism error the workflow "starts over until it
    works". What actually happens?
+
+   *Answer.* Nothing starts over. The workflow task fails and is retried while the workflow stays
+   open and stuck at that point, with its history intact, until compatible code is deployed (or an
+   operator resets or terminates it).
+
 5. [core] What does the replayer compare, and what does it not compare?
+
+   *Answer.* The type of each command and its identity (activity type, timer, child workflow)
+   against the recorded events, in order. Not activity arguments, not the workflow's local state.
 
 ## Lab
 
@@ -168,24 +193,6 @@ replay no longer throws.
    reserve, some waiting on the PSP. What happens to each group?
 
 ## Answers
-
-Interview:
-
-1. Wall-clock time, randomness, iteration order of unordered collections, and any I/O. On replay
-   they return different values, the code takes a different branch, and the commands no longer
-   match the history. Use the `Workflow.*` equivalents or an activity, so the value is recorded.
-2. It replays the workflow code from the history. The completed activity's result is served from
-   the history, so the activity is not called again; the workflow continues from the first step
-   that has no result.
-3. No. Old executions that already charged have `ActivityTaskScheduled` (charge) where the new code
-   issues a start-timer command: non-determinism error at that event. Guard the change with
-   versioning (`Workflow.getVersion` in Java, `patched` in other SDKs) so old histories take the
-   old path.
-4. Nothing starts over. The workflow task fails and is retried while the workflow stays open and
-   stuck at that point, with its history intact, until compatible code is deployed (or an operator
-   resets or terminates it).
-5. The type of each command and its identity (activity type, timer, child workflow) against the
-   recorded events, in order. Not activity arguments, not the workflow's local state.
 
 Exercises:
 

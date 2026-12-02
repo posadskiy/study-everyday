@@ -82,11 +82,31 @@ served by a separate Matching service. You do not need these internals to use Te
 
 1. [guide] You design a workflow engine that must survive process restarts. What do you persist,
    and how do you rebuild state?
+
+   *Answer.* Persist an append-only history per workflow: the input, each step's request and
+   result, and every external input. Rebuild state by re-running the deterministic workflow code
+   against it, serving recorded results instead of calling again. Shard histories by workflow ID so
+   one owner writes each history.
+
 2. [practice] The PSP committed the refund, but Temporal has no completion for the activity. What
    does the history show, and what must the next attempt do?
+
+   *Answer.* It shows `ActivityTaskScheduled` and nothing after, or a timeout followed by a retry.
+   The money may have moved anyway. The next attempt must send the same idempotency key (stable for
+   the refund, never the attempt number), so the PSP returns the existing refund instead of
+   creating a second one. If the outcome cannot be confirmed, the state is "unknown, reconcile",
+   not "failed".
+
 3. [core] What is the difference between a command and an event?
+
+   *Answer.* A command is what workflow code asks for in a workflow task ("schedule activity X").
+   An event is what the server records. Commands become events; replay compares new commands with
+   old events.
+
 4. [core] Which of these is in the history: an activity's input, its result, its side effect, a
    failed attempt that was retried, a query?
+
+   *Answer.* The input and the result. Not the side effect, not retried attempts, not queries.
 
 ## Lab
 
@@ -127,20 +147,6 @@ number. In the Web UI, find the workflow's input and the duration of `SubmitToPs
    two activities. (Check in session 7.)
 
 ## Answers
-
-Interview:
-
-1. Persist an append-only history per workflow: the input, each step's request and result, and
-   every external input. Rebuild state by re-running the deterministic workflow code against it,
-   serving recorded results instead of calling again. Shard histories by workflow ID so one owner
-   writes each history.
-2. It shows `ActivityTaskScheduled` and nothing after, or a timeout followed by a retry. The money
-   may have moved anyway. The next attempt must send the same idempotency key (stable for the
-   refund, never the attempt number), so the PSP returns the existing refund instead of creating a
-   second one. If the outcome cannot be confirmed, the state is "unknown, reconcile", not "failed".
-3. A command is what workflow code asks for in a workflow task ("schedule activity X"). An event is
-   what the server records. Commands become events; replay compares new commands with old events.
-4. The input and the result. Not the side effect, not retried attempts, not queries.
 
 Exercises:
 

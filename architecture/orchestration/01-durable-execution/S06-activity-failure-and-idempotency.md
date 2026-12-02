@@ -98,11 +98,37 @@ is the second reason activities must be idempotent.
 
 1. [practice] The PSP committed the charge, but Temporal has no completion result. What should the
    second attempt do?
+
+   *Answer.* Send the same idempotency key as the first attempt, so the PSP returns the existing
+   charge instead of creating another. The key must be stable for the business operation, not per
+   attempt.
+
 2. [practice] An activity allows 10 s per attempt. Does it finish within 10 s overall?
+
+   *Answer.* No. Start-to-close bounds one attempt. With retries the step can take several attempts
+   plus backoff. Schedule-to-close bounds the whole step; heartbeats detect an attempt that stopped
+   making progress.
+
 3. [guide] Design idempotent execution for a step that calls an external payment API.
+
+   *Answer.* Generate a key per business intent (the refund ID), pass it to the provider on every
+   attempt, persist the provider's reference, and enforce uniqueness on your side with a
+   constraint. Treat a timeout as unknown and resolve it by looking the payment up by key.
+
 4. [practice] Retries are exhausted for the PSP step. Can you mark the refund as not paid?
+
+   *Answer.* No. The first attempt may have succeeded and only its response was lost. Mark the
+   outcome as unknown and reconcile: query the PSP by idempotency key, or wait for its webhook.
+
 5. [core] Why is the attempt number a bad idempotency key?
+
+   *Answer.* It changes on every retry, so the receiver sees each attempt as a new request and
+   cannot deduplicate.
+
 6. [core] Which timeout bounds recovery after a worker crash mid-activity, and how do you shorten it?
+
+   *Answer.* Start-to-close (with schedule-to-close as an overall cap). Add heartbeats with a short
+   heartbeat timeout, so silence is noticed within that timeout.
 
 ## Lab
 
@@ -140,23 +166,6 @@ pending activity's attempt number and last failure change while the history stay
    unique constraint; `POST /v1/refunds` with no key; `redis.incr("refund-count")`.
 
 ## Answers
-
-Interview:
-
-1. Send the same idempotency key as the first attempt, so the PSP returns the existing charge
-   instead of creating another. The key must be stable for the business operation, not per attempt.
-2. No. Start-to-close bounds one attempt. With retries the step can take several attempts plus
-   backoff. Schedule-to-close bounds the whole step; heartbeats detect an attempt that stopped
-   making progress.
-3. Generate a key per business intent (the refund ID), pass it to the provider on every attempt,
-   persist the provider's reference, and enforce uniqueness on your side with a constraint. Treat
-   a timeout as unknown and resolve it by looking the payment up by key.
-4. No. The first attempt may have succeeded and only its response was lost. Mark the outcome as
-   unknown and reconcile: query the PSP by idempotency key, or wait for its webhook.
-5. It changes on every retry, so the receiver sees each attempt as a new request and cannot
-   deduplicate.
-6. Start-to-close (with schedule-to-close as an overall cap). Add heartbeats with a short heartbeat
-   timeout, so silence is noticed within that timeout.
 
 Exercises:
 

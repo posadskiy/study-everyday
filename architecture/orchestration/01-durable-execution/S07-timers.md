@@ -83,9 +83,26 @@ hand, so a test can send a signal on day 10. A real server waits real time.
 
 1. [design] How does a workflow wait for days without holding a thread, and what survives a worker
    crash during the wait?
+
+   *Answer.* The sleep is a command; the server persists the timer with its fire time and owns it.
+   No worker holds anything. When it fires, the server schedules a workflow task and any worker
+   continues the workflow, replaying if needed. The timer and the history survive any worker crash.
+
 2. [core] Model "wait up to 30 days for the merchant's evidence, then accept the chargeback".
+
+   *Answer.* `Workflow.await(Duration.ofDays(30), () -> evidenceReceived)` with evidence arriving
+   as a signal that sets the field; branch on the result: represent, or accept the chargeback.
+
 3. [core] Why should every wait in a business workflow have a deadline?
+
+   *Answer.* Without one, a missing reply keeps the workflow open forever, holding state and
+   blocking a business decision; at scale these become a silent backlog.
+
 4. [core] How do you test a 30-day wait?
+
+   *Answer.* With the test server's time skipping: the 30 days pass in milliseconds, and
+   `env.sleep` moves the clock to points in between (send a signal on day 10). Plus one short-timer
+   smoke test on a real server.
 
 No interview source found asks about timers directly; the design article explains them as part of
 what makes a workflow engine work.
@@ -168,19 +185,6 @@ two files afterwards.
 3. The merchant gets a reminder after 3 days of silence, but the deadline stays 30 days. Write it.
 
 ## Answers
-
-Interview:
-
-1. The sleep is a command; the server persists the timer with its fire time and owns it. No worker
-   holds anything. When it fires, the server schedules a workflow task and any worker continues the
-   workflow, replaying if needed. The timer and the history survive any worker crash.
-2. `Workflow.await(Duration.ofDays(30), () -> evidenceReceived)` with evidence arriving as a signal
-   that sets the field; branch on the result: represent, or accept the chargeback.
-3. Without one, a missing reply keeps the workflow open forever, holding state and blocking a
-   business decision; at scale these become a silent backlog.
-4. With the test server's time skipping: the 30 days pass in milliseconds, and `env.sleep` moves
-   the clock to points in between (send a signal on day 10). Plus one short-timer smoke test on a
-   real server.
 
 Exercises:
 

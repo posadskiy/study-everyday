@@ -78,17 +78,60 @@ state; PSP webhook "refund settled"; support asks "has the customer been notifie
 ## Part 5: answer aloud, about a minute each
 
 These are the questions from sessions 1–9 that interview sources actually list, plus the core ones
-any workflow-engine interview reaches:
+any workflow-engine interview reaches. Answer before reading the short answer.
 
-1. A worker crashed in the middle of a payment step. What happens? [practice]
-2. How do you prevent a double refund when the PSP's response was lost? [practice]
-3. Why can't workflow code call an HTTP API or read the clock? [guide]
-4. Is adding a one-second timer before an existing step a safe deploy? [practice]
-5. How do you design a workflow engine that survives restarts? [guide]
-6. Signal or update: when? [core]
-7. How would you wait 30 days for a customer reply? [core]
-8. What is the difference between a child workflow and an activity? [core]
-9. When would you not use Temporal? [design]
+1. [practice] A worker crashed in the middle of a payment step. What happens?
+
+   *Answer.* Nothing until the attempt's start-to-close timeout (or heartbeat timeout) expires;
+   then the server retries the activity on any worker. That worker replays the workflow code:
+   finished steps come from the history and are not repeated. The step in flight runs again, so it
+   must be idempotent.
+
+2. [practice] How do you prevent a double refund when the PSP's response was lost?
+
+   *Answer.* Send an idempotency key per refund (the refund ID) on every attempt; the PSP stores it
+   and returns the existing refund on a repeat. If the outcome still cannot be confirmed, mark it
+   unknown and reconcile, never "not paid".
+
+3. [guide] Why can't workflow code call an HTTP API or read the clock?
+
+   *Answer.* Workflow code is re-executed on every replay. The call would repeat, and a different
+   answer or time would send the code down another branch, so its commands no longer match the
+   history. Use an activity or `Workflow.currentTimeMillis()`, which record the value.
+
+4. [practice] Is adding a one-second timer before an existing step a safe deploy?
+
+   *Answer.* No. Executions that already passed that point have the step's event where the new code
+   issues a start-timer command: non-determinism error. Guard it with `Workflow.getVersion`.
+
+5. [guide] How do you design a workflow engine that survives restarts?
+
+   *Answer.* An append-only event history per workflow, sharded by workflow ID; deterministic
+   workflow code rebuilt by replaying the history; side effects in idempotent activities whose
+   results are recorded once.
+
+6. [core] Signal or update: when?
+
+   *Answer.* Signal when the sender needs no answer: one-way, recorded, returns once accepted.
+   Update when the sender needs the result and the state change confirmed, with a validator to
+   reject bad requests before anything is recorded.
+
+7. [core] How would you wait 30 days for a customer reply?
+
+   *Answer.* `Workflow.await(Duration.ofDays(30), () -> replied)`, with the reply arriving as a
+   signal. The server owns the timer; no thread is held. Define what happens when the deadline
+   wins.
+
+8. [core] What is the difference between a child workflow and an activity?
+
+   *Answer.* An activity is one side-effecting action with a result. A child workflow is a full
+   workflow with its own ID, history, waits and messages, and a lifecycle tied to the parent by its
+   close policy.
+
+9. [design] When would you not use Temporal?
+
+   *Answer.* For a simple one-step background job (a queue is enough), for streaming (Kafka), or
+   when the round asks you to design the orchestration yourself.
 
 ## Answers
 
@@ -119,9 +162,6 @@ Part 3:
 
 Part 4: signal (recorded, one-way); query (not recorded, read-only); update (recorded, returns the
 new state, can validate); signal (recorded, idempotent on the refund ID); query.
-
-Part 5: the answers are in the sessions: 1 in S05, 2 in S06, 3 in S04, 4 in S04, 5 in S03, 6 in
-S08, 7 in S07, 8 in S09, 9 in S02.
 
 ## Done when
 
