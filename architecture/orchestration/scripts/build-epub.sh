@@ -94,8 +94,11 @@ body { line-height: 1.45; }
 h1 { page-break-before: always; font-size: 1.5em; }
 h2 { font-size: 1.25em; margin-top: 1.4em; }
 h3 { font-size: 1.1em; }
-pre, code { font-family: monospace; font-size: 0.8em; }
-pre { white-space: pre-wrap; word-wrap: break-word; border-left: 3px solid #999; padding-left: 0.5em; }
+code { font-family: "Courier New", Courier, monospace; font-size: 0.85em; }
+pre { font-family: "Courier New", Courier, monospace; font-size: 0.75em; line-height: 1.25;
+      white-space: pre-wrap; word-wrap: break-word; margin: 0.6em 0; padding: 0.3em 0.5em;
+      border-left: 2px solid #999; font-style: normal; }
+pre code { font-size: 1em; }
 table { border-collapse: collapse; font-size: 0.85em; }
 th, td { border: 1px solid #999; padding: 0.2em 0.4em; vertical-align: top; }
 blockquote { margin-left: 1em; padding-left: 0.6em; border-left: 3px solid #bbb; font-style: italic; }
@@ -104,6 +107,7 @@ CSS
 (cd "$WORK" && pandoc ./*.md \
   --from gfm+attributes \
   --to epub3 \
+  --no-highlight \
   --toc --toc-depth=2 \
   --split-level=1 \
   --css kindle.css \
