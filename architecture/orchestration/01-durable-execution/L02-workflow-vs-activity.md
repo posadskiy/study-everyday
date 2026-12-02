@@ -97,14 +97,8 @@ A worker is a gRPC client with two loops. One loop long-polls the server for wor
 (`PollWorkflowTaskQueue`). The other long-polls for activity tasks (`PollActivityTaskQueue`). A poll
 waits up to a minute until work arrives. A workflow task carries the workflow's event history.
 
-Why two kinds of task, and not one workflow task that also runs its activities? A workflow task is
-a short decision step: it runs in milliseconds and only returns commands. An activity can take
-minutes. If the workflow task ran it inline, the workflow could not react to timers or signals
-during the call, and the server could not give that call its own timeout, retries and heartbeat.
-As separate tasks, activities run in parallel on many workers, and they can run on other machines:
-another task queue, another language, a host with the PSP credentials. An activity worker needs no
-workflow code, only the activity name and arguments. One process can still poll both, as in this
-repository.
+A workflow task is short: it runs in milliseconds, only to decide what to do next and which
+commands to ask for. An activity task can be long-running work.
 
 The Java SDK runs your workflow method on its own thread, under a deterministic scheduler. Only one
 workflow thread runs at a time. A call like `activities.submitToPsp(...)` does not run anything. It
