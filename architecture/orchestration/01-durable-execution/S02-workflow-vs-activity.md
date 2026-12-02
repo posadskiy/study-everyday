@@ -89,14 +89,32 @@ flag: yes, so they go into an activity or a `Workflow.*` equivalent (`Workflow.c
 
 ## Under the hood
 
-The workflow code runs on your worker, in a thread the SDK controls, never on the server. The
-server stores the history and moves tasks between queues. In this repository the workflow and the
-activities run in one Spring Boot app, but that is a deployment choice: activities can run on other
-machines, in another language, behind their own task queue.
+A worker is a gRPC client with two loops. One long-polls the server for workflow tasks
+(`PollWorkflowTaskQueue`), the other for activity tasks (`PollActivityTaskQueue`); a poll hangs up
+to a minute until work arrives. A workflow task carries the workflow's event history. The Java SDK
+runs your workflow method on its own thread under a deterministic scheduler: only one workflow
+thread runs at a time, and a call such as `activities.submitToPsp(...)` does not run anything. It
+records a `ScheduleActivityTask` command and parks the thread on a promise. When every thread is
+parked, the SDK sends the commands back (`RespondWorkflowTaskCompleted`) and keeps the parked state
+in a cache, so the next task for this workflow (sent to the same worker's "sticky" queue) carries
+only the new events instead of the whole history.
 
-`RefundActivitiesImpl` is a plain Spring bean. Its `submitToPsp` keys the fake PSP by `refundId`, a
-toy idempotency key. The map lives in the JVM, so a second worker knows nothing about it. Session 5
-exploits that weakness.
+An activity task is plain RPC turned around: the worker gets the activity name and serialized
+arguments, calls your Spring bean (`RefundActivitiesImpl`) with ordinary Java, and reports
+`RespondActivityTaskCompleted` or `Failed`. Timeouts and retries live on the server, not in the
+worker: the server holds a timer for start-to-close, and on failure or timeout schedules the next
+attempt with the retry policy's backoff. Nothing in the activity is recorded except its result, so
+side effects inside it (here, the fake PSP map in the JVM) are invisible to the engine; session 5
+exploits that.
+
+On the server, Frontend accepts the gRPC calls, History owns each workflow (hashed by workflow ID to
+a shard, one owner host per shard) and Matching serves task queues. History writes new events, the
+workflow's current state and an internal "transfer task" in one database transaction; a background
+processor then pushes that task to Matching, which is the transactional outbox pattern. To build the
+same thing from scratch you need: an append-only event table per workflow, a task-queue table or
+broker workers poll, a single writer per workflow (a lease or a shard), an outbox from the event log
+to the queues, durable timers, and a client library that replays code against the log and turns
+blocking calls into commands.
 
 ## In production
 
