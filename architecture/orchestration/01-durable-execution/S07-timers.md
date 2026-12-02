@@ -54,14 +54,27 @@ use; wall time is not allowed in workflow code. Store a deadline as an instant i
 
 ## Under the hood
 
-Timers live in the History service of the server, persisted with their fire time, and are processed
-there. That is why they survive any worker event. Firing is "at or after" the deadline: the server
-fires the timer, and then a worker still has to pick up the workflow task. Do not use timers for
-sub-second precision.
+A timer is two records on the History shard, written in the same transaction as `TimerStarted`: a
+pending timer in mutable state (timer ID, fire time) and a **timer task** in the shard's timer
+queue (`timer_tasks` in the SQL schema, ordered by fire time). A timer queue processor per shard
+reads ahead a window of due tasks into memory, and when one is due it checks the pending timer still
+exists (a cancelled timer leaves its task behind; it is skipped), then writes `TimerFired` and
+schedules a workflow task in one transaction. Firing is "at or after" the deadline: a worker still
+has to pick up the workflow task, so do not use timers for sub-second precision.
 
-In tests, the in-process test server skips time: when every workflow is only waiting on timers, its
-clock jumps ahead. Thirty days pass in milliseconds. `env.sleep(Duration)` moves the test clock by
-hand, so a test can send a signal on day 10. A real server waits real time.
+`Workflow.await(timeout, condition)` is a timer plus a condition. The SDK issues a start-timer
+command and re-evaluates the condition after every batch of events the runner applies. If the
+condition turns true first, the code continues and the SDK issues a cancel-timer command
+(`TimerCanceled` in the history); if the timer fires first, `await` returns `false`. The condition
+must read only workflow state, so it gives the same answer on replay.
+
+In tests, the in-process test server keeps a virtual clock: when every workflow is blocked and no
+activity is running, it jumps to the next timer, so thirty days pass in milliseconds;
+`env.sleep(Duration)` moves it by hand. A real server waits real time. From scratch:
+`timers(fire_at, workflow_id, timer_id)` with an index on `fire_at`, a loop that claims due rows
+with `FOR UPDATE SKIP LOCKED`, and a fire step that is idempotent (check the timer is still pending
+before appending the event). Systems that need many short timers in memory use a hierarchical
+timing wheel instead of a sorted table.
 
 ## In production
 

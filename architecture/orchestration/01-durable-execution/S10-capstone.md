@@ -163,6 +163,26 @@ Part 3:
 Part 4: signal (recorded, one-way); query (not recorded, read-only); update (recorded, returns the
 new state, can validate); signal (recorded, idempotent on the refund ID); query.
 
+## Under the hood
+
+The whole module as one design you could build. Storage: an append-only `events` table per workflow
+and a mutable-state row with a version, written in one transaction with conditional updates;
+`tasks` and `timers` tables written in the same transaction (the outbox), so an appended event can
+never lose its follow-up task. Ownership: workflows hashed to shards, one host per shard at a time,
+a fencing token on every write.
+
+Server loops: a transfer processor that moves tasks from the outbox into task queues; a timer
+processor that fires due timers and timeouts and appends their events; long-poll endpoints for
+workflow and activity tasks; an inbox for signals and updates that is drained into the next
+workflow task; retry logic that updates the pending activity instead of the log.
+
+Client library: a deterministic scheduler for workflow code that runs one thread at a time; a
+cursor that replays events and compares each command the code emits with the next recorded event;
+recorded time, randomness and version markers; and an activity runner that reports results with a
+task token, so late results of old attempts are rejected. The capstone's features map onto it
+directly: `getStage()` reads a field from the cached state, `cancel` is an event in the log, and the
+5 s window is a timer task on the shard.
+
 ## Done when
 
 The capstone tests pass, and you can do parts 2–5 without notes. Then move on to
