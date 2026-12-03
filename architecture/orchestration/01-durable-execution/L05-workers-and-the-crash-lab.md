@@ -45,14 +45,20 @@ Two traps, both measured here:
 ## Under the hood
 
 The server is several services. **Frontend** takes the gRPC API calls. **History** owns workflow
-state, sharded by workflow ID, and fires timers. **Matching** owns task queues. A task queue is
-split into partitions (4 by default), spread over the Matching hosts, so one busy queue can use
-several machines. Locally, `temporal server start-dev` runs all these services in one process, with
-one port for clients (7233) and one for the Web UI (8233). There is one Matching, so it owns all 4
-partitions. Say a task arrives and a poller is already waiting. Then Matching hands the task over in
-memory ("sync match"), and nothing is written. Otherwise, the task is stored in the database and
-served from there later. Adding workers scales the execution of your code. It does not scale History
-or its database.
+state, sharded by workflow ID, and fires timers. **Matching** owns task queues: a broker that pairs
+one task with one poller. It matches by queue name only. It does not know which types a worker
+registered, so every worker on a queue must register the same types. For each queue it keeps two
+waiting lists: pollers, and tasks (a backlog in the database). A new task goes to a waiting poller
+if there is one ("sync match"); otherwise it is stored. A new poll takes a stored task if there is
+one; otherwise it waits up to about a minute. A sync match skips only the queue's own write. Before
+handing a task over, Matching asks History to record the start: attempt, time and worker identity.
+So the history is complete either way.
+
+A task queue is split into partitions (4 by default), spread over the Matching hosts, so one busy
+queue can use several machines. Locally, `temporal server start-dev` runs all these services in one
+process, with one port for clients (7233) and one for the Web UI (8233). There is one Matching, so
+it owns all 4 partitions. Adding workers scales the execution of your code. It does not scale
+History or its database.
 
 In the Java SDK, `WorkerFactory` creates one `Worker` per task queue. It contains a workflow worker
 and an activity worker. Each has poller threads and a fixed number of execution slots
@@ -62,13 +68,21 @@ schedule-to-start latency: the time a task waits in the queue before a worker ta
 itself does not get overloaded. A poll is an ordinary gRPC call that the server holds for up to
 about a minute. An empty response just means "poll again".
 
-Sticky execution (lesson 4): after a workflow task, the worker also polls a private queue named
-after itself. History sends that execution's next task there, with only the new events. If no one
-takes it from the sticky queue within 5 s (the default, according to the docs; not measured here),
-History moves it to the normal queue. Any worker takes it and replays the full history. A crash in
-the middle of an activity is handled differently. When the attempt started, History stored a timer
-task: a row with a fire time, here start + 30 s. When it fires and the attempt is still open,
-History schedules the retry. From scratch, a task queue is this query plus a long-poll endpoint:
+Sticky execution (lesson 2): after a workflow task, the worker also polls a private queue named
+after itself. History sends that execution's next task there, with only the new events. The task
+goes to the normal queue instead, with the full history, when:
+
+- it is the first task of a new execution;
+- nobody takes it from the sticky queue within 5 s (the default; set it with
+  `WorkerOptions.setStickyQueueScheduleToStartTimeout`);
+- nobody has polled the sticky queue lately, for example after a crash;
+- the worker shut down cleanly and reset its stickiness;
+- the previous workflow task failed or timed out.
+
+Any worker takes it and replays the full history. A crash in the middle of an activity is handled
+differently. When the attempt started, History stored a timer task: a row with a fire time, here
+start + 30 s. When it fires and the attempt is still open, History schedules the retry. From
+scratch, a task queue is this query plus a long-poll endpoint:
 
 ```sql
 SELECT ... FROM tasks WHERE queue = :q ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1

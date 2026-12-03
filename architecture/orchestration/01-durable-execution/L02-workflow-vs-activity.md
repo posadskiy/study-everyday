@@ -112,6 +112,13 @@ next task for this workflow goes to this worker's "sticky" queue and carries onl
 not the whole history. A sticky queue is a private task queue that only this one worker polls. The
 server uses it to send a workflow back to the worker that already has it in memory.
 
+Sticky queues exist only for workflow tasks; any worker takes any activity task. They are only a
+cache: they save the replay and never change the result. A task from the normal queue carries the
+full history, because the server assumes the worker has nothing cached. The worker only calls the
+server, never the other way, but it can call any API. It fetches the rest of a long history page
+by page (`GetWorkflowExecutionHistory`). It fetches the full history when a sticky task finds the
+workflow evicted from its cache.
+
 No thread polls for its own activity. When the activity completes, the server records
 `ActivityTaskCompleted` and schedules a new workflow task. The worker's workflow loop takes it, the
 SDK hands the result to the blocked thread, and the call returns. If the cached thread is gone, a
