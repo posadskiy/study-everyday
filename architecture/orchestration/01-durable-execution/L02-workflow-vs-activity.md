@@ -105,7 +105,9 @@ workflow thread runs at a time. A call like `activities.submitToPsp(...)` does n
 records a `ScheduleActivityTask` command and parks the thread on a promise. When every thread is
 parked, the SDK sends the commands back (`RespondWorkflowTaskCompleted`). It keeps the parked state
 in a cache. The next task for this workflow goes to this worker's "sticky" queue and carries only
-the new events, not the whole history.
+the new events, not the whole history. A sticky queue is a private task queue that only this one
+worker polls. The server uses it to send a workflow back to the worker that already has it in
+memory.
 
 An activity task is a plain RPC, turned around. The worker gets the activity name and the
 serialized arguments. It calls your Spring bean (`RefundActivitiesImpl`) with ordinary Java. Then it
