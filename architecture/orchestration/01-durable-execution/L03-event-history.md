@@ -149,6 +149,8 @@ runs
 
 - `historyStoresEveryInputAndEveryResult` prints the finished history. It reads from it the
   workflow input, every activity input and result, and the workflow result, as stored JSON.
+  `run(...)` on a workflow stub blocks until the workflow completes, so the history is full when
+  it is read. `WorkflowClient.start(...)`, used in the second test, returns at once.
 - `activityThatIsStillRunningIsNotInTheHistoryYet` holds the psp activity open and reads the
   history in the meantime. The history ends at `ActivityTaskScheduled`, with no Started event for
   psp. After psp is released, the Started event appears.
