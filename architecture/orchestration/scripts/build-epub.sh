@@ -65,13 +65,16 @@ def rewrite(m, here):
 
 def compact_code(md):
     # Halve leading indentation inside ``` blocks: a narrow e-reader line wraps less.
-    out, in_code = [], False
+    # Keep the fence's own indent (a block inside a list item), or the block leaves the list.
+    out, in_code, base = [], False, 0
     for line in md.split("\n"):
         if line.lstrip().startswith("```"):
             in_code = not in_code
+            base = len(line) - len(line.lstrip(" "))
         elif in_code:
             body = line.lstrip(" ")
-            line = " " * ((len(line) - len(body)) // 2) + body
+            extra = max(len(line) - len(body) - base, 0)
+            line = " " * (base + extra // 2) + body
         out.append(line)
     return "\n".join(out)
 
