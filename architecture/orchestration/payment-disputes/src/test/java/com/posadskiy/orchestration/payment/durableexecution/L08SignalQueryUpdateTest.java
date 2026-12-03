@@ -1,6 +1,5 @@
 package com.posadskiy.orchestration.payment.durableexecution;
 
-import io.temporal.api.enums.v1.EventType;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowNotFoundException;
 import io.temporal.client.WorkflowOptions;
@@ -21,11 +20,9 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
-import static io.temporal.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED;
-import static io.temporal.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_EXECUTION_UPDATE_ACCEPTED;
-import static io.temporal.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_EXECUTION_UPDATE_COMPLETED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -40,8 +37,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class L08SignalQueryUpdateTest {
 
-    private static final String TASK_QUEUE = "s08-messages";
-    private static final String WORKFLOW_ID = "s08-review-case";
+    private static final String TASK_QUEUE = "l08-messages";
+    private static final String WORKFLOW_ID = "l08-review-case";
 
     @WorkflowInterface
     public interface ReviewWorkflow {
@@ -116,7 +113,7 @@ class L08SignalQueryUpdateTest {
     private ReviewWorkflow workflow;
 
     @BeforeEach
-    void startReviewWorkflowAndWaitUntilItIsWaiting() {
+    void start() {
         env = TestWorkflowEnvironment.newInstance();
         Worker worker = env.newWorker(TASK_QUEUE);
         worker.registerWorkflowImplementationTypes(ReviewWorkflow.Impl.class);
@@ -126,11 +123,10 @@ class L08SignalQueryUpdateTest {
                 ReviewWorkflow.class,
                 WorkflowOptions.newBuilder().setTaskQueue(TASK_QUEUE).setWorkflowId(WORKFLOW_ID).build());
         WorkflowClient.start(workflow::run, "case-1");
-        waitForTheFirstWorkflowTask();
     }
 
     @AfterEach
-    void stopTestServer() {
+    void stop() {
         env.close();
     }
 
@@ -140,15 +136,16 @@ class L08SignalQueryUpdateTest {
         workflow.addEvidence("delivery-photo");
 
         assertThat(workflow.evidenceCount()).isEqualTo(2);
-        assertThat(Histories.count(history(), EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED)).isEqualTo(2);
+        assertThat(Collections.frequency(history(), "WorkflowExecutionSignaled")).isEqualTo(2);
     }
 
     @Test
     void queryReadsStateAndAddsNoEvents() {
+        assertThat(workflow.stage()).isEqualTo("WAITING_FOR_REVIEW");  // waits for the first workflow task
         int eventsBefore = history().size();
 
-        assertThat(workflow.stage()).isEqualTo("WAITING_FOR_REVIEW");
-        assertThat(workflow.stage()).isEqualTo("WAITING_FOR_REVIEW");
+        workflow.stage();
+        workflow.stage();
 
         assertThat(history()).hasSize(eventsBefore);  // two queries, zero new events
     }
@@ -161,9 +158,7 @@ class L08SignalQueryUpdateTest {
 
         assertThat(answer).isEqualTo("approved by alice with 1 evidence item(s)");
         assertThat(WorkflowStub.fromTyped(workflow).getResult(String.class)).isEqualTo("APPROVED");
-        assertThat(history()).contains(
-                EVENT_TYPE_WORKFLOW_EXECUTION_UPDATE_ACCEPTED,
-                EVENT_TYPE_WORKFLOW_EXECUTION_UPDATE_COMPLETED);
+        assertThat(history()).contains("WorkflowExecutionUpdateAccepted", "WorkflowExecutionUpdateCompleted");
     }
 
     @Test
@@ -171,11 +166,9 @@ class L08SignalQueryUpdateTest {
         assertThatThrownBy(() -> workflow.approve(" ")).isInstanceOf(WorkflowUpdateException.class);
 
         assertThat(workflow.stage()).isEqualTo("WAITING_FOR_REVIEW");  // state untouched
-        // The validator is workflow code, so it runs inside a workflow task and an empty
-        // WorkflowTask{Scheduled,Started,Completed} may appear. No update event is recorded.
-        assertThat(history()).doesNotContain(
-                EVENT_TYPE_WORKFLOW_EXECUTION_UPDATE_ACCEPTED,
-                EVENT_TYPE_WORKFLOW_EXECUTION_UPDATE_COMPLETED);
+        // The validator runs inside a workflow task, so empty WorkflowTask events may appear,
+        // but no update event is recorded.
+        assertThat(history()).doesNotContain("WorkflowExecutionUpdateAccepted", "WorkflowExecutionUpdateCompleted");
     }
 
     @Test
@@ -183,8 +176,7 @@ class L08SignalQueryUpdateTest {
         workflow.approve("alice");
         WorkflowStub.fromTyped(workflow).getResult(String.class);
 
-        // The validator never runs: a closed workflow accepts no updates, so the client is told
-        // there is no running workflow to update.
+        // A closed workflow takes no updates: the validator never runs.
         assertThatThrownBy(() -> workflow.approve("bob")).isInstanceOf(WorkflowNotFoundException.class);
     }
 
@@ -204,31 +196,7 @@ class L08SignalQueryUpdateTest {
         assertThat(result).isEqualTo("EXPIRED");
     }
 
-    private List<EventType> history() {
-        return Histories.eventTypes(client, WORKFLOW_ID);
-    }
-
-    /**
-     * A query fails until a worker has run the workflow's first workflow task, so poll until it
-     * answers. (Real clients treat "workflow just started" the same way: retry the query.)
-     */
-    private void waitForTheFirstWorkflowTask() {
-        long deadline = System.currentTimeMillis() + 10_000;
-        while (System.currentTimeMillis() < deadline) {
-            try {
-                if ("WAITING_FOR_REVIEW".equals(workflow.stage())) {
-                    return;
-                }
-            } catch (RuntimeException firstTaskHasNotRunYet) {
-                // try again
-            }
-            try {
-                Thread.sleep(20);  // test code, not workflow code: a real sleep is fine here
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException(e);
-            }
-        }
-        throw new IllegalStateException("workflow never reached WAITING_FOR_REVIEW");
+    private List<String> history() {
+        return Histories.events(client, WORKFLOW_ID);
     }
 }

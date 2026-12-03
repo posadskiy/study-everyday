@@ -1,6 +1,5 @@
 package com.posadskiy.orchestration.payment.durableexecution;
 
-import io.temporal.api.history.v1.HistoryEvent;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowOptions;
 import io.temporal.client.WorkflowStub;
@@ -11,123 +10,102 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
+import java.util.Collections;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
-import static io.temporal.api.enums.v1.EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED;
-import static io.temporal.api.enums.v1.EventType.EVENT_TYPE_ACTIVITY_TASK_STARTED;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Lesson 3 lab: what the event history contains, and what it does not.
  *
- * <p>Runs {@link ThreeStepWorkflow} (validate, reserve, psp) on Temporal's in-process test server.
- *
  * <p>Run: {@code mvn -q test -Dtest=L03EventHistoryTest}
  */
 class L03EventHistoryTest {
 
-    private static final String TASK_QUEUE = "s03-history";
+    private static final String TASK_QUEUE = "l03-history";
 
-    /** Like {@link RecordingStepActivities}, but a test can hold the "psp" step open. */
-    static class GatedStepActivities implements StepActivities {
-        final CountDownLatch pspEntered = new CountDownLatch(1);
-        volatile CountDownLatch pspGate = new CountDownLatch(0);  // open unless a test closes it
+    /** The lab activities, plus a switch that holds the psp step open until the test says go. */
+    static class PspCanWait extends RecordingStepActivities {
+        volatile boolean holdPsp;
+        final CountDownLatch pspStarted = new CountDownLatch(1);
+        final CountDownLatch pspMayFinish = new CountDownLatch(1);
 
         @Override
         public String step(String name) {
-            if (name.equals("psp")) {
-                pspEntered.countDown();
-                awaitQuietly(pspGate);
+            if (name.equals("psp") && holdPsp) {
+                pspStarted.countDown();
+                try {
+                    pspMayFinish.await(30, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    throw new RuntimeException(e);
+                }
             }
-            return name + ":done";
-        }
-
-        @Override
-        public void audit(String name) {
+            return super.step(name);
         }
     }
 
     private TestWorkflowEnvironment env;
     private WorkflowClient client;
-    private GatedStepActivities activities;
+    private PspCanWait activities;
 
     @BeforeEach
-    void startTestServerAndWorker() {
+    void start() {
         env = TestWorkflowEnvironment.newInstance();
         Worker worker = env.newWorker(TASK_QUEUE);
         worker.registerWorkflowImplementationTypes(ThreeStepWorkflow.Impl.class);
-        activities = new GatedStepActivities();
+        activities = new PspCanWait();
         worker.registerActivitiesImplementations(activities);
         env.start();
         client = env.getWorkflowClient();
     }
 
     @AfterEach
-    void stopTestServer() {
+    void stop() {
         env.close();
     }
 
     @Test
     void historyStoresEveryInputAndEveryResult() {
-        ThreeStepWorkflow workflow = newWorkflow("s03-payloads");
-        workflow.run("ref-1");
-        WorkflowExecutionHistory history = client.fetchHistory("s03-payloads");
+        newWorkflow("l03-payloads").run("ref-1");
+
+        WorkflowExecutionHistory history = client.fetchHistory("l03-payloads");
         Histories.print("finished three-step workflow", history);
 
-        List<HistoryEvent> events = history.getEvents();
-        List<String> activityInputs = events.stream()
-                .filter(HistoryEvent::hasActivityTaskScheduledEventAttributes)
-                .map(e -> Histories.json(e.getActivityTaskScheduledEventAttributes().getInput()))
-                .toList();
-        List<String> activityResults = events.stream()
-                .filter(HistoryEvent::hasActivityTaskCompletedEventAttributes)
-                .map(e -> Histories.json(e.getActivityTaskCompletedEventAttributes().getResult()))
-                .toList();
-
-        // Payloads are stored as JSON text, readable by anyone who can read the history.
-        assertThat(Histories.json(events.getFirst().getWorkflowExecutionStartedEventAttributes().getInput()))
-                .isEqualTo("\"ref-1\"");
-        assertThat(activityInputs).containsExactly("\"validate\"", "\"reserve\"", "\"psp\"");
-        assertThat(activityResults).containsExactly("\"validate:done\"", "\"reserve:done\"", "\"psp:done\"");
-        assertThat(Histories.json(events.getLast().getWorkflowExecutionCompletedEventAttributes().getResult()))
-                .isEqualTo("\"done:ref-1\"");
+        // The workflow input, each activity's input and result, the workflow result: all stored as JSON.
+        assertThat(Histories.payloads(history)).containsExactly(
+                "\"ref-1\"",
+                "\"validate\"", "\"validate:done\"",
+                "\"reserve\"", "\"reserve:done\"",
+                "\"psp\"", "\"psp:done\"",
+                "\"done:ref-1\"");
     }
 
     @Test
     void activityThatIsStillRunningIsNotInTheHistoryYet() throws Exception {
-        activities.pspGate = new CountDownLatch(1);  // psp will hang until the test releases it
-        ThreeStepWorkflow workflow = newWorkflow("s03-in-flight");
+        activities.holdPsp = true;
+        ThreeStepWorkflow workflow = newWorkflow("l03-in-flight");
         WorkflowClient.start(workflow::run, "ref-1");
-        assertThat(activities.pspEntered.await(10, TimeUnit.SECONDS)).isTrue();
+        activities.pspStarted.await(10, TimeUnit.SECONDS);
 
         // A worker is inside psp right now. The history only says "psp was scheduled".
-        WorkflowExecutionHistory whileRunning = client.fetchHistory("s03-in-flight");
-        Histories.print("while psp is running", whileRunning);
-        assertThat(Histories.eventTypes(whileRunning)).last().isEqualTo(EVENT_TYPE_ACTIVITY_TASK_SCHEDULED);
-        assertThat(Histories.count(Histories.eventTypes(whileRunning), EVENT_TYPE_ACTIVITY_TASK_STARTED))
-                .isEqualTo(2);  // validate and reserve; psp's start is written only when it finishes
+        Histories.print("while psp is running", client.fetchHistory("l03-in-flight"));
+        assertThat(Histories.events(client, "l03-in-flight")).last().isEqualTo("ActivityTaskScheduled");
+        assertThat(startedCount("l03-in-flight")).isEqualTo(2);  // validate and reserve only
 
-        activities.pspGate.countDown();
+        activities.pspMayFinish.countDown();
         WorkflowStub.fromTyped(workflow).getResult(String.class);
 
-        assertThat(Histories.count(Histories.eventTypes(client, "s03-in-flight"), EVENT_TYPE_ACTIVITY_TASK_STARTED))
-                .isEqualTo(3);
+        assertThat(startedCount("l03-in-flight")).isEqualTo(3);  // psp's Started is written when it ends
+    }
+
+    private int startedCount(String workflowId) {
+        return Collections.frequency(Histories.events(client, workflowId), "ActivityTaskStarted");
     }
 
     private ThreeStepWorkflow newWorkflow(String workflowId) {
         return client.newWorkflowStub(
                 ThreeStepWorkflow.class,
                 WorkflowOptions.newBuilder().setTaskQueue(TASK_QUEUE).setWorkflowId(workflowId).build());
-    }
-
-    private static void awaitQuietly(CountDownLatch latch) {
-        try {
-            latch.await(30, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException(e);
-        }
     }
 }

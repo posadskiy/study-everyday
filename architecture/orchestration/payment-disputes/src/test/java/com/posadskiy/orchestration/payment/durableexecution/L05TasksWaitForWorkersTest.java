@@ -6,64 +6,50 @@ import io.temporal.client.WorkflowStub;
 import io.temporal.testing.TestWorkflowEnvironment;
 import io.temporal.worker.Worker;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.util.concurrent.TimeUnit;
-
-import static io.temporal.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_EXECUTION_STARTED;
-import static io.temporal.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_TASK_SCHEDULED;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Lesson 5 lab (test part): the server never runs your code, so a workflow started while no
- * worker is polling just waits in the task queue, and nothing is lost.
- *
- * <p>The other part of the lesson 5 lab is the crash script, {@code scripts/crash-lab.sh}.
+ * Lesson 5 lab (test part): a workflow started while no worker polls just waits in the queue.
+ * The other part of the lab is {@code scripts/crash-lab.sh}.
  *
  * <p>Run: {@code mvn -q test -Dtest=L05TasksWaitForWorkersTest}
  */
 class L05TasksWaitForWorkersTest {
 
-    private static final String TASK_QUEUE = "s05-no-worker-yet";
-    private static final String WORKFLOW_ID = "s05-started-before-worker";
+    private static final String TASK_QUEUE = "l05-no-worker-yet";
+    private static final String WORKFLOW_ID = "l05-started-before-worker";
 
-    private TestWorkflowEnvironment env;
-
-    @BeforeEach
-    void createTestServer() {
-        env = TestWorkflowEnvironment.newInstance(); // the worker is created in the test, started later
-    }
+    private final TestWorkflowEnvironment env = TestWorkflowEnvironment.newInstance();
 
     @AfterEach
-    void stopTestServer() {
+    void stop() {
         env.close();
     }
 
     @Test
-    void workflowStartedWithNoWorkerWaitsInTheQueueAndRunsWhenAWorkerStarts() throws Exception {
+    void workflowStartedWithNoWorkerWaitsInTheQueueAndRunsWhenAWorkerStarts() {
         RecordingStepActivities activities = new RecordingStepActivities();
         Worker worker = env.newWorker(TASK_QUEUE);
         worker.registerWorkflowImplementationTypes(ThreeStepWorkflow.Impl.class);
         worker.registerActivitiesImplementations(activities);
         WorkflowClient client = env.getWorkflowClient();
 
-        // Start the workflow. env.start() has not been called, so no worker polls the queue yet.
+        // Start the workflow. env.start() was not called yet, so no worker polls the queue.
         ThreeStepWorkflow workflow = client.newWorkflowStub(
                 ThreeStepWorkflow.class,
                 WorkflowOptions.newBuilder().setTaskQueue(TASK_QUEUE).setWorkflowId(WORKFLOW_ID).build());
         WorkflowClient.start(workflow::run, "ref-1");
 
-        Histories.print("history before any worker polls", client.fetchHistory(WORKFLOW_ID));
-        assertThat(Histories.eventTypes(client, WORKFLOW_ID)).containsExactly(
-                EVENT_TYPE_WORKFLOW_EXECUTION_STARTED,
-                EVENT_TYPE_WORKFLOW_TASK_SCHEDULED);  // the first task waits in the queue
+        Histories.print("before any worker polls", client.fetchHistory(WORKFLOW_ID));
+        assertThat(Histories.events(client, WORKFLOW_ID))
+                .containsExactly("WorkflowExecutionStarted", "WorkflowTaskScheduled");  // the task waits
         assertThat(activities.calls).isEmpty();
 
-        env.start();  // now the worker starts polling
+        env.start();  // now the worker polls
 
-        String result = WorkflowStub.fromTyped(workflow).getResult(30, TimeUnit.SECONDS, String.class);
-        assertThat(result).isEqualTo("done:ref-1");
+        assertThat(WorkflowStub.fromTyped(workflow).getResult(String.class)).isEqualTo("done:ref-1");
         assertThat(activities.calls).containsExactly("validate", "reserve", "psp");
     }
 }

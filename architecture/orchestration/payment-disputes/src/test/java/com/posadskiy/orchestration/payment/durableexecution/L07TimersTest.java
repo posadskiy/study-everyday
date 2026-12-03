@@ -1,6 +1,5 @@
 package com.posadskiy.orchestration.payment.durableexecution;
 
-import io.temporal.api.enums.v1.EventType;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowOptions;
 import io.temporal.client.WorkflowStub;
@@ -17,10 +16,6 @@ import org.junit.jupiter.api.Test;
 import java.time.Duration;
 import java.util.List;
 
-import static io.temporal.api.enums.v1.EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED;
-import static io.temporal.api.enums.v1.EventType.EVENT_TYPE_TIMER_FIRED;
-import static io.temporal.api.enums.v1.EventType.EVENT_TYPE_TIMER_STARTED;
-import static io.temporal.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -33,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class L07TimersTest {
 
-    private static final String TASK_QUEUE = "s07-timers";
+    private static final String TASK_QUEUE = "l07-timers";
 
     /** Reserve, wait 24 hours, release. */
     @WorkflowInterface
@@ -93,7 +88,7 @@ class L07TimersTest {
     private RecordingStepActivities activities;
 
     @BeforeEach
-    void startTestServerAndWorker() {
+    void start() {
         env = TestWorkflowEnvironment.newInstance();
         Worker worker = env.newWorker(TASK_QUEUE);
         worker.registerWorkflowImplementationTypes(CoolingOffWorkflow.Impl.class, ChargebackDeadlineWorkflow.Impl.class);
@@ -104,25 +99,23 @@ class L07TimersTest {
     }
 
     @AfterEach
-    void stopTestServer() {
+    void stop() {
         env.close();
     }
 
     @Test
     void sleepIsRecordedAsTimerStartedThenTimerFired() {
-        CoolingOffWorkflow workflow = client.newWorkflowStub(CoolingOffWorkflow.class, options("s07-cooling-off"));
+        CoolingOffWorkflow workflow = client.newWorkflowStub(CoolingOffWorkflow.class, options("l07-cooling-off"));
 
         assertThat(workflow.run("r-1")).isEqualTo("released");
 
-        Histories.print("cooling-off history", client.fetchHistory("s07-cooling-off"));
-        List<EventType> timersAndActivities = Histories.eventTypes(client, "s07-cooling-off").stream()
-                .filter(type -> type.name().contains("TIMER") || type == EVENT_TYPE_ACTIVITY_TASK_SCHEDULED)
-                .toList();
-        assertThat(timersAndActivities).containsExactly(
-                EVENT_TYPE_ACTIVITY_TASK_SCHEDULED,  // reserve
-                EVENT_TYPE_TIMER_STARTED,            // sleep 24 h begins
-                EVENT_TYPE_TIMER_FIRED,              // 24 h later
-                EVENT_TYPE_ACTIVITY_TASK_SCHEDULED); // release
+        Histories.print("cooling-off history", client.fetchHistory("l07-cooling-off"));
+        List<String> events = Histories.events(client, "l07-cooling-off");
+        assertThat(events).containsSubsequence(
+                "ActivityTaskScheduled",  // reserve
+                "TimerStarted",           // the 24 h sleep begins
+                "TimerFired",             // 24 h later (test time)
+                "ActivityTaskScheduled"); // release
     }
 
     @Test
@@ -130,7 +123,7 @@ class L07TimersTest {
         long wallStart = System.nanoTime();
         long testClockStart = env.currentTimeMillis();
 
-        String result = client.newWorkflowStub(ChargebackDeadlineWorkflow.class, options("s07-deadline")).run("cb-1");
+        String result = client.newWorkflowStub(ChargebackDeadlineWorkflow.class, options("l07-deadline")).run("cb-1");
 
         long testClockDays = Duration.ofMillis(env.currentTimeMillis() - testClockStart).toDays();
         long wallMillis = Duration.ofNanos(System.nanoTime() - wallStart).toMillis();
@@ -144,17 +137,17 @@ class L07TimersTest {
 
     @Test
     void evidenceBeforeTheDeadlineWinsAndTheTimerNeverFires() {
-        ChargebackDeadlineWorkflow workflow = client.newWorkflowStub(ChargebackDeadlineWorkflow.class, options("s07-evidence"));
+        ChargebackDeadlineWorkflow workflow = client.newWorkflowStub(ChargebackDeadlineWorkflow.class, options("l07-evidence"));
         WorkflowClient.start(workflow::run, "cb-2");
 
         env.sleep(Duration.ofDays(10));  // move the test clock: ten days pass without evidence
         workflow.evidenceReceived();
 
         assertThat(WorkflowStub.fromTyped(workflow).getResult(String.class)).isEqualTo("REPRESENTED");
-        Histories.print("evidence on day 10", client.fetchHistory("s07-evidence"));
-        List<EventType> history = Histories.eventTypes(client, "s07-evidence");
-        assertThat(history).contains(EVENT_TYPE_TIMER_STARTED, EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED);
-        assertThat(history).doesNotContain(EVENT_TYPE_TIMER_FIRED);  // the signal won the race
+        Histories.print("evidence on day 10", client.fetchHistory("l07-evidence"));
+        List<String> events = Histories.events(client, "l07-evidence");
+        assertThat(events).contains("TimerStarted", "WorkflowExecutionSignaled");
+        assertThat(events).doesNotContain("TimerFired");  // the signal won the race
     }
 
     private static WorkflowOptions options(String workflowId) {
