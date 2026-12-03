@@ -102,6 +102,7 @@ class L09ChildWorkflowsAndContinueAsNewTest {
     private WorkflowClient client;
     private RecordingStepActivities activities;
 
+    /** Before each test: an in-memory Temporal server and one worker that polls TASK_QUEUE. */
     @BeforeEach
     void start() {
         env = TestWorkflowEnvironment.newInstance();
@@ -125,12 +126,15 @@ class L09ChildWorkflowsAndContinueAsNewTest {
                 CollectAllEvidenceWorkflow.class,
                 WorkflowOptions.newBuilder().setTaskQueue(TASK_QUEUE).setWorkflowId("l09-parent").build());
 
+        // run() blocks until the parent completes, and the parent waits for all three children.
         assertThat(parent.run(3)).isEqualTo("item-0,item-1,item-2");
 
+        // The parent's history has one ChildWorkflowExecutionStarted per child, not the children's steps.
         List<String> parentEvents = Histories.events(client, "l09-parent");
         assertThat(Collections.frequency(parentEvents, "ChildWorkflowExecutionStarted")).isEqualTo(3);
 
-        List<String> childEvents = Histories.events(client, "evidence-item-1");  // its own history
+        // A child is a normal workflow with its own ID and its own history.
+        List<String> childEvents = Histories.events(client, "evidence-item-1");
         assertThat(childEvents).first().isEqualTo("WorkflowExecutionStarted");
         assertThat(childEvents).last().isEqualTo("WorkflowExecutionCompleted");
     }
@@ -141,8 +145,11 @@ class L09ChildWorkflowsAndContinueAsNewTest {
                 PayoutBatchWorkflow.class,
                 WorkflowOptions.newBuilder().setTaskQueue(TASK_QUEUE).setWorkflowId("l09-batch").build());
 
+        // 8 payouts, 3 per run: run 1 pays 0-2, run 2 pays 3-5, run 3 pays 6-7.
+        // start() returns the ID of the first run; we need it to read that run's history later.
         WorkflowExecution firstRun = WorkflowClient.start(workflow::run, 0, 8);
-        String result = WorkflowStub.fromTyped(workflow).getResult(String.class);  // follows the chain of runs
+        // getResult() blocks until the last run completes: it follows the chain of runs.
+        String result = WorkflowStub.fromTyped(workflow).getResult(String.class);
 
         assertThat(result).isEqualTo("all 8 payouts done");
         assertThat(activities.calls).containsExactly(
@@ -155,7 +162,7 @@ class L09ChildWorkflowsAndContinueAsNewTest {
         assertThat(Collections.frequency(firstRunEvents, "ActivityTaskScheduled")).isEqualTo(PayoutBatchWorkflow.BATCH);
         assertThat(firstRunEvents).last().isEqualTo("WorkflowExecutionContinuedAsNew");
 
-        // Same workflow ID, new run ID: getResult above followed the chain to the last run.
+        // describe() without a run ID shows the latest run. Same workflow ID, a different run ID.
         String lastRunId = client.newUntypedWorkflowStub("l09-batch").describe()
                 .getWorkflowExecutionInfo().getExecution().getRunId();
         assertThat(lastRunId).isNotEqualTo(firstRun.getRunId());

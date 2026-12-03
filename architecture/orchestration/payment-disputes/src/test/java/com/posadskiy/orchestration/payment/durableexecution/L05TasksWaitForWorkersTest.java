@@ -30,6 +30,7 @@ class L05TasksWaitForWorkersTest {
 
     @Test
     void workflowStartedWithNoWorkerWaitsInTheQueueAndRunsWhenAWorkerStarts() {
+        // A worker is created and registered, but it does not poll until env.start().
         RecordingStepActivities activities = new RecordingStepActivities();
         Worker worker = env.newWorker(TASK_QUEUE);
         worker.registerWorkflowImplementationTypes(ThreeStepWorkflow.Impl.class);
@@ -40,15 +41,18 @@ class L05TasksWaitForWorkersTest {
         ThreeStepWorkflow workflow = client.newWorkflowStub(
                 ThreeStepWorkflow.class,
                 WorkflowOptions.newBuilder().setTaskQueue(TASK_QUEUE).setWorkflowId(WORKFLOW_ID).build());
-        WorkflowClient.start(workflow::run, "ref-1");
+        WorkflowClient.start(workflow::run, "ref-1");  // returns at once; the server accepted the start
 
         Histories.print("before any worker polls", client.fetchHistory(WORKFLOW_ID));
         assertThat(Histories.events(client, WORKFLOW_ID))
-                .containsExactly("WorkflowExecutionStarted", "WorkflowTaskScheduled");  // the task waits
+                .containsExactly("WorkflowExecutionStarted", "WorkflowTaskScheduled");
+        // The server put a workflow task on the queue. Nobody took it, so no WorkflowTaskStarted,
+        // and none of our code ran. Nothing failed or timed out: the task just waits.
         assertThat(activities.calls).isEmpty();
 
-        env.start();  // now the worker polls
+        env.start();  // now the worker polls, takes the waiting task, and the workflow runs
 
+        // getResult() blocks until the workflow completes.
         assertThat(WorkflowStub.fromTyped(workflow).getResult(String.class)).isEqualTo("done:ref-1");
         assertThat(activities.calls).containsExactly("validate", "reserve", "psp");
     }

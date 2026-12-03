@@ -87,6 +87,7 @@ class L07TimersTest {
     private WorkflowClient client;
     private RecordingStepActivities activities;
 
+    /** Before each test: an in-memory Temporal server and one worker that polls TASK_QUEUE. */
     @BeforeEach
     void start() {
         env = TestWorkflowEnvironment.newInstance();
@@ -107,9 +108,13 @@ class L07TimersTest {
     void sleepIsRecordedAsTimerStartedThenTimerFired() {
         CoolingOffWorkflow workflow = client.newWorkflowStub(CoolingOffWorkflow.class, options("l07-cooling-off"));
 
+        // run() blocks until the workflow ends. While the workflow sleeps, nothing else runs,
+        // so the test server jumps its clock forward 24 hours instead of waiting.
         assertThat(workflow.run("r-1")).isEqualTo("released");
 
         Histories.print("cooling-off history", client.fetchHistory("l07-cooling-off"));
+        // The sleep is two events: the worker asked for a timer, later the server fired it.
+        // containsSubsequence: these events in this order, other events (workflow tasks) between them.
         List<String> events = Histories.events(client, "l07-cooling-off");
         assertThat(events).containsSubsequence(
                 "ActivityTaskScheduled",  // reserve
@@ -120,8 +125,11 @@ class L07TimersTest {
 
     @Test
     void thirtyDayDeadlinePassesInMillisecondsOfRealTime() {
+        // Two clocks: the real one (wall time) and the test server's clock, which it can skip forward.
         long wallStart = System.nanoTime();
         long testClockStart = env.currentTimeMillis();
+
+        // No evidence is sent, so the workflow waits the full 30 days and then accepts liability.
 
         String result = client.newWorkflowStub(ChargebackDeadlineWorkflow.class, options("l07-deadline")).run("cb-1");
 
@@ -131,25 +139,29 @@ class L07TimersTest {
 
         assertThat(result).isEqualTo("ACCEPTED_AFTER_DEADLINE");
         assertThat(activities.calls).containsExactly("accept-liability");
-        assertThat(testClockDays).isGreaterThanOrEqualTo(30);
-        assertThat(wallMillis).isLessThan(10_000);
+        assertThat(testClockDays).isGreaterThanOrEqualTo(30);  // 30 days passed for the workflow...
+        assertThat(wallMillis).isLessThan(10_000);            // ...in a few real milliseconds
     }
 
     @Test
     void evidenceBeforeTheDeadlineWinsAndTheTimerNeverFires() {
         ChargebackDeadlineWorkflow workflow = client.newWorkflowStub(ChargebackDeadlineWorkflow.class, options("l07-evidence"));
-        WorkflowClient.start(workflow::run, "cb-2");
+        WorkflowClient.start(workflow::run, "cb-2");  // returns at once; the workflow starts its 30-day wait
 
         env.sleep(Duration.ofDays(10));  // move the test clock: ten days pass without evidence
-        workflow.evidenceReceived();
+        workflow.evidenceReceived();     // a signal: the await condition becomes true
+
+        // getResult() blocks until the workflow completes.
 
         assertThat(WorkflowStub.fromTyped(workflow).getResult(String.class)).isEqualTo("REPRESENTED");
         Histories.print("evidence on day 10", client.fetchHistory("l07-evidence"));
         List<String> events = Histories.events(client, "l07-evidence");
         assertThat(events).contains("TimerStarted", "WorkflowExecutionSignaled");
-        assertThat(events).doesNotContain("TimerFired");  // the signal won the race
+        // The signal came first, so the workflow went on and finished. The 30-day timer never fired.
+        assertThat(events).doesNotContain("TimerFired");
     }
 
+    /** Which queue the workflow goes to, and its ID. */
     private static WorkflowOptions options(String workflowId) {
         return WorkflowOptions.newBuilder().setTaskQueue(TASK_QUEUE).setWorkflowId(workflowId).build();
     }

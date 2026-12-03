@@ -112,6 +112,10 @@ class L08SignalQueryUpdateTest {
     private WorkflowClient client;
     private ReviewWorkflow workflow;
 
+    /**
+     * Before each test: an in-memory server, one worker, and one review workflow already started.
+     * The workflow then waits in Workflow.await(...) for an approval, up to 7 days.
+     */
     @BeforeEach
     void start() {
         env = TestWorkflowEnvironment.newInstance();
@@ -122,7 +126,7 @@ class L08SignalQueryUpdateTest {
         workflow = client.newWorkflowStub(
                 ReviewWorkflow.class,
                 WorkflowOptions.newBuilder().setTaskQueue(TASK_QUEUE).setWorkflowId(WORKFLOW_ID).build());
-        WorkflowClient.start(workflow::run, "case-1");
+        WorkflowClient.start(workflow::run, "case-1");  // returns at once; the workflow keeps running
     }
 
     @AfterEach
@@ -132,18 +136,23 @@ class L08SignalQueryUpdateTest {
 
     @Test
     void signalChangesStateAndIsRecordedInHistory() {
+        // A signal returns as soon as the server has recorded it. It gives no answer back.
         workflow.addEvidence("tracking-123");
         workflow.addEvidence("delivery-photo");
 
-        assertThat(workflow.evidenceCount()).isEqualTo(2);
+        assertThat(workflow.evidenceCount()).isEqualTo(2);  // a query shows the workflow's list grew
+        // Each signal is an event. After a crash, replay feeds both signals again and rebuilds the list.
         assertThat(Collections.frequency(history(), "WorkflowExecutionSignaled")).isEqualTo(2);
     }
 
     @Test
     void queryReadsStateAndAddsNoEvents() {
-        assertThat(workflow.stage()).isEqualTo("WAITING_FOR_REVIEW");  // waits for the first workflow task
+        // The first query also waits until the worker has run the workflow's first task.
+        // After that the history stops growing while the workflow waits.
+        assertThat(workflow.stage()).isEqualTo("WAITING_FOR_REVIEW");
         int eventsBefore = history().size();
 
+        // A query runs the query method on the worker and reads the answer. It records nothing.
         workflow.stage();
         workflow.stage();
 
@@ -153,16 +162,22 @@ class L08SignalQueryUpdateTest {
     @Test
     void updateReturnsAnAnswerAndIsRecordedInHistory() {
         workflow.addEvidence("tracking-123");
+        // The signal call returns once the server has recorded it, maybe before the worker has run
+        // addEvidence(). A query waits for that, so the update below sees 1 evidence item.
+        assertThat(workflow.evidenceCount()).isEqualTo(1);
 
+        // An update blocks until the workflow has run approve() and returns its answer.
         String answer = workflow.approve("alice");
 
         assertThat(answer).isEqualTo("approved by alice with 1 evidence item(s)");
+        // approve() set approvedBy, so the await in run() ends and the workflow completes.
         assertThat(WorkflowStub.fromTyped(workflow).getResult(String.class)).isEqualTo("APPROVED");
         assertThat(history()).contains("WorkflowExecutionUpdateAccepted", "WorkflowExecutionUpdateCompleted");
     }
 
     @Test
     void validatorRejectsABadUpdateBeforeAnythingIsRecorded() {
+        // validateApprove(" ") throws, so the update is rejected and approve() never runs.
         assertThatThrownBy(() -> workflow.approve(" ")).isInstanceOf(WorkflowUpdateException.class);
 
         assertThat(workflow.stage()).isEqualTo("WAITING_FOR_REVIEW");  // state untouched
@@ -173,8 +188,8 @@ class L08SignalQueryUpdateTest {
 
     @Test
     void updateAfterTheWorkflowFinishedIsRefused() {
-        workflow.approve("alice");
-        WorkflowStub.fromTyped(workflow).getResult(String.class);
+        workflow.approve("alice");                                  // the workflow completes
+        WorkflowStub.fromTyped(workflow).getResult(String.class);  // wait until it has
 
         // A closed workflow takes no updates: the validator never runs.
         assertThatThrownBy(() -> workflow.approve("bob")).isInstanceOf(WorkflowNotFoundException.class);
@@ -183,19 +198,22 @@ class L08SignalQueryUpdateTest {
     @Test
     void queryStillWorksAfterTheWorkflowFinished() {
         workflow.approve("alice");
-        WorkflowStub.fromTyped(workflow).getResult(String.class);
+        WorkflowStub.fromTyped(workflow).getResult(String.class);  // the workflow has completed
 
+        // The worker rebuilds the state by replaying the history, then runs the query method.
         assertThat(workflow.stage()).isEqualTo("APPROVED");
     }
 
     @Test
     void withoutApprovalTheSevenDayTimerExpiresTheReview() {
-        // Nobody signals or approves; the test server skips the 7 days.
+        // Nobody signals or approves. getResult() blocks; the test server skips the 7 days, the
+        // await times out and returns false, and run() returns "EXPIRED".
         String result = WorkflowStub.fromTyped(workflow).getResult(String.class);
 
         assertThat(result).isEqualTo("EXPIRED");
     }
 
+    /** Event names of the review workflow's history. */
     private List<String> history() {
         return Histories.events(client, WORKFLOW_ID);
     }

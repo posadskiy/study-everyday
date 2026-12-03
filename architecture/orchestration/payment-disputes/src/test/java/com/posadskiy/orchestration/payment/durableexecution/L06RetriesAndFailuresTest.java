@@ -47,6 +47,7 @@ class L06RetriesAndFailuresTest {
 
         @Override
         public String refund(String refundId) {
+            // The server tells each attempt its number. We record it to see the retries from outside.
             attempts.add(Activity.getExecutionContext().getInfo().getAttempt());
             if (cardClosed) {
                 throw ApplicationFailure.newNonRetryableFailure("card closed", "CardClosed");  // never retry
@@ -99,6 +100,8 @@ class L06RetriesAndFailuresTest {
                 try {
                     return psp.refund(refundId);
                 } catch (ActivityFailure failure) {
+                    // After the retries end, the failure reaches the workflow as an ActivityFailure.
+                    // Its cause is the ApplicationFailure the activity threw, with our type "CardClosed".
                     return "REFUND_FAILED:" + ((ApplicationFailure) failure.getCause()).getType();
                 }
             }
@@ -109,6 +112,7 @@ class L06RetriesAndFailuresTest {
     private WorkflowClient client;
     private FakePsp psp;
 
+    /** Before each test: an in-memory Temporal server and one worker that polls TASK_QUEUE. */
     @BeforeEach
     void start() {
         env = TestWorkflowEnvironment.newInstance();
@@ -127,24 +131,31 @@ class L06RetriesAndFailuresTest {
 
     @Test
     void transientFailuresAreRetriedAndOnlyTheSuccessIsRecorded() {
-        psp.failFirst = 2;
+        psp.failFirst = 2;  // attempts 1 and 2 throw, attempt 3 succeeds
 
+        // run() blocks until the workflow ends. The test server skips the 1 s and 2 s backoff waits.
         assertThat(pspWorkflow("l06-transient").run("r-1")).isEqualTo("psp-r-1");
 
-        assertThat(psp.attempts).containsExactly(1, 2, 3);  // two failures, then success; no retry code of ours
+        // The server retried twice; our workflow code has no retry loop.
+        assertThat(psp.attempts).containsExactly(1, 2, 3);
+
+        // Failed attempts are not events. The history has one Scheduled, one Started (attempt 3)
+        // and one Completed. The Started event carries the attempt number and the last failure.
         Histories.print("two failures, then success", client.fetchHistory("l06-transient"));
         assertThat(Histories.events(client, "l06-transient")).doesNotContain("ActivityTaskFailed");
     }
 
     @Test
     void nonRetryableFailureIsNotRetriedAndFailsTheWorkflow() {
-        psp.cardClosed = true;
+        psp.cardClosed = true;  // every attempt throws a non-retryable failure
 
+        // The workflow does not catch the failure, so the workflow fails and run() throws.
         assertThatThrownBy(() -> pspWorkflow("l06-card-closed").run("r-2"))
                 .isInstanceOf(WorkflowFailedException.class)
                 .rootCause().hasMessageContaining("CardClosed");
 
-        assertThat(psp.attempts).containsExactly(1);  // no retry
+        assertThat(psp.attempts).containsExactly(1);  // non-retryable: the server did not retry
+        // ActivityTaskFailed is written once, when the server gives up on the activity.
         assertThat(Histories.events(client, "l06-card-closed")).contains("ActivityTaskFailed");
     }
 
@@ -155,13 +166,14 @@ class L06RetriesAndFailuresTest {
         assertThatThrownBy(() -> pspWorkflow("l06-exhausted").run("r-3"))
                 .isInstanceOf(WorkflowFailedException.class);
 
-        assertThat(psp.attempts).containsExactly(1, 2, 3, 4);  // maximum attempts, then give up
+        assertThat(psp.attempts).containsExactly(1, 2, 3, 4);  // setMaximumAttempts(4), then the server gives up
         assertThat(Histories.events(client, "l06-exhausted")).contains("ActivityTaskFailed");
     }
 
     @Test
     void workflowCanCatchTheActivityFailureAndReturnABusinessResult() {
         psp.cardClosed = true;
+        // Same failing PSP, but this workflow catches ActivityFailure and returns a normal result.
         PspWorkflowThatHandlesFailure workflow = client.newWorkflowStub(
                 PspWorkflowThatHandlesFailure.class,
                 WorkflowOptions.newBuilder().setTaskQueue(TASK_QUEUE).setWorkflowId("l06-handled").build());
@@ -169,6 +181,7 @@ class L06RetriesAndFailuresTest {
         assertThat(workflow.run("r-4")).isEqualTo("REFUND_FAILED:CardClosed");  // completed, not failed
     }
 
+    /** A client-side handle for a new PspWorkflow with this ID. Creating it starts nothing. */
     private PspWorkflow pspWorkflow(String workflowId) {
         return client.newWorkflowStub(
                 PspWorkflow.class,

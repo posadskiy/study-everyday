@@ -25,18 +25,21 @@ class L03EventHistoryTest {
 
     private static final String TASK_QUEUE = "l03-history";
 
-    /** The lab activities, plus a switch that holds the psp step open until the test says go. */
+    /**
+     * The lab activities, plus a way to keep psp running until the test lets it finish.
+     * With {@code holdPsp = true}, psp signals "I started" and then waits for "you may finish".
+     */
     static class PspCanWait extends RecordingStepActivities {
         volatile boolean holdPsp;
-        final CountDownLatch pspStarted = new CountDownLatch(1);
-        final CountDownLatch pspMayFinish = new CountDownLatch(1);
+        final CountDownLatch pspStarted = new CountDownLatch(1);    // psp counts down: "I am running"
+        final CountDownLatch pspMayFinish = new CountDownLatch(1);  // the test counts down: "finish now"
 
         @Override
         public String step(String name) {
             if (name.equals("psp") && holdPsp) {
                 pspStarted.countDown();
                 try {
-                    pspMayFinish.await(30, TimeUnit.SECONDS);
+                    pspMayFinish.await(30, TimeUnit.SECONDS);  // the activity thread waits here
                 } catch (InterruptedException e) {
                     throw new RuntimeException(e);
                 }
@@ -49,15 +52,16 @@ class L03EventHistoryTest {
     private WorkflowClient client;
     private PspCanWait activities;
 
+    /** Before each test: an in-memory Temporal server and one worker that runs our workflow and activities. */
     @BeforeEach
     void start() {
         env = TestWorkflowEnvironment.newInstance();
-        Worker worker = env.newWorker(TASK_QUEUE);
+        Worker worker = env.newWorker(TASK_QUEUE);  // polls TASK_QUEUE
         worker.registerWorkflowImplementationTypes(ThreeStepWorkflow.Impl.class);
         activities = new PspCanWait();
         worker.registerActivitiesImplementations(activities);
-        env.start();
-        client = env.getWorkflowClient();
+        env.start();                                // the worker starts polling
+        client = env.getWorkflowClient();           // what an application uses to start workflows
     }
 
     @AfterEach
@@ -67,6 +71,7 @@ class L03EventHistoryTest {
 
     @Test
     void historyStoresEveryInputAndEveryResult() {
+        // run() blocks until the whole workflow completes, so the history below is complete.
         newWorkflow("l03-payloads").run("ref-1");
 
         WorkflowExecutionHistory history = client.fetchHistory("l03-payloads");
@@ -74,35 +79,43 @@ class L03EventHistoryTest {
 
         // The workflow input, each activity's input and result, the workflow result: all stored as JSON.
         assertThat(Histories.payloads(history)).containsExactly(
-                "\"ref-1\"",
-                "\"validate\"", "\"validate:done\"",
+                "\"ref-1\"",                            // workflow input
+                "\"validate\"", "\"validate:done\"",    // activity input, activity result
                 "\"reserve\"", "\"reserve:done\"",
                 "\"psp\"", "\"psp:done\"",
-                "\"done:ref-1\"");
+                "\"done:ref-1\"");                      // workflow result
     }
 
     @Test
     void activityThatIsStillRunningIsNotInTheHistoryYet() throws Exception {
         activities.holdPsp = true;
+
+        // start() returns at once; the workflow runs in the background on the worker.
         ThreeStepWorkflow workflow = newWorkflow("l03-in-flight");
         WorkflowClient.start(workflow::run, "ref-1");
+
+        // Wait until validate and reserve are done and the worker is inside psp.
         activities.pspStarted.await(10, TimeUnit.SECONDS);
 
-        // A worker is inside psp right now. The history only says "psp was scheduled".
+        // Read the history now, while psp is running. The server only knows "psp was scheduled":
+        // a running attempt writes nothing. Its Started event is written together with its result.
         Histories.print("while psp is running", client.fetchHistory("l03-in-flight"));
         assertThat(Histories.events(client, "l03-in-flight")).last().isEqualTo("ActivityTaskScheduled");
-        assertThat(startedCount("l03-in-flight")).isEqualTo(2);  // validate and reserve only
+        assertThat(startedCount("l03-in-flight")).isEqualTo(2);  // ActivityTaskStarted for validate and reserve only
 
+        // Let psp finish, then wait for the workflow to complete.
         activities.pspMayFinish.countDown();
         WorkflowStub.fromTyped(workflow).getResult(String.class);
 
-        assertThat(startedCount("l03-in-flight")).isEqualTo(3);  // psp's Started is written when it ends
+        assertThat(startedCount("l03-in-flight")).isEqualTo(3);  // now psp has its Started event too
     }
 
+    /** How many ActivityTaskStarted events the history has. */
     private int startedCount(String workflowId) {
         return Collections.frequency(Histories.events(client, workflowId), "ActivityTaskStarted");
     }
 
+    /** A client-side handle for a new workflow with this ID. Creating it starts nothing. */
     private ThreeStepWorkflow newWorkflow(String workflowId) {
         return client.newWorkflowStub(
                 ThreeStepWorkflow.class,
