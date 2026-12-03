@@ -35,6 +35,7 @@ class L04ReplayTest {
     private WorkflowClient client;
     private RecordingStepActivities activities;
 
+    /** Before each test: an in-memory Temporal server and one worker that polls TASK_QUEUE. */
     @BeforeEach
     void start() {
         env = TestWorkflowEnvironment.newInstance();
@@ -53,16 +54,22 @@ class L04ReplayTest {
 
     @Test
     void replayRerunsTheWorkflowCodeButNotTheActivities() throws Exception {
+        // A real run: the worker runs the code and the three activities. We keep its history.
         WorkflowExecutionHistory history = runOriginalCode("l04-original");
         int runsBefore = ThreeStepWorkflow.BODY_RUNS.get();
 
+        // Replay: run the workflow code again, in this thread, feeding it the recorded results.
+        // This is what a new worker does after a crash. No server, no activity worker is involved.
         WorkflowReplayer.replayWorkflowExecution(history, ThreeStepWorkflow.Impl.class);
 
-        assertThat(ThreeStepWorkflow.BODY_RUNS.get()).isGreaterThan(runsBefore);  // the code ran again
-        assertThat(activities.calls).containsExactly("validate", "reserve", "psp");  // no activity ran again
+        assertThat(ThreeStepWorkflow.BODY_RUNS.get()).isGreaterThan(runsBefore);  // the workflow code ran again
+        // But each step(...) call got its result from the history, so no activity ran a second time.
+        assertThat(activities.calls).containsExactly("validate", "reserve", "psp");
     }
 
-    // Changes that replay catches. Read the messages: they name the event and the command.
+    // Changes that replay catches. Each test records a history with the original code, then replays
+    // it against a changed version. The changed code asks for a command the history does not have,
+    // so replay throws. Read the messages: they name the recorded event and the new command.
 
     @Test
     void replayFailsWhenTheCodeCallsADifferentActivity() {
@@ -90,11 +97,12 @@ class L04ReplayTest {
                         + " does not match command type COMMAND_TYPE_START_TIMER");
     }
 
-    // A change that replay does NOT catch.
+    // A change that replay does NOT catch. Both calls are the same activity type, step(...), and
+    // replay compares only the type, not the arguments. So the swap passes silently.
 
     @Test
     void replayDoesNotNoticeSwappedStepsAndHandsResultsToTheWrongCalls() throws Exception {
-        WorkflowExecutionHistory history = runOriginalCode("l04-swapped");
+        WorkflowExecutionHistory history = runOriginalCode("l04-swapped");  // validate, reserve, psp
         SwapsTwoSteps.RESULTS.clear();
 
         WorkflowReplayer.replayWorkflowExecution(history, SwapsTwoSteps.class);  // no exception
@@ -103,6 +111,7 @@ class L04ReplayTest {
         assertThat(SwapsTwoSteps.RESULTS).containsExactly("validate:done", "reserve:done", "psp:done");
     }
 
+    /** Runs the original ThreeStepWorkflow to the end (run() blocks) and returns its history. */
     private WorkflowExecutionHistory runOriginalCode(String workflowId) {
         ThreeStepWorkflow workflow = client.newWorkflowStub(
                 ThreeStepWorkflow.class,
@@ -111,6 +120,7 @@ class L04ReplayTest {
         return client.fetchHistory(workflowId);
     }
 
+    /** Records a history with the original code, replays it against changedCode, expects a failure. */
     private void assertReplayFails(Class<? extends ThreeStepWorkflow> changedCode, String message) {
         WorkflowExecutionHistory history = runOriginalCode("l04-" + changedCode.getSimpleName());
 

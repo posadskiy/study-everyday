@@ -142,6 +142,7 @@ class L10CapstoneReferenceTest {
     private WorkflowClient client;
     private RecordingRefundActivities activities;
 
+    /** Before each test: an in-memory Temporal server and one worker that polls TASK_QUEUE. */
     @BeforeEach
     void start() {
         env = TestWorkflowEnvironment.newInstance();
@@ -162,6 +163,7 @@ class L10CapstoneReferenceTest {
     void stageAdvancesThroughTheSteps() {
         CancellableRefundWorkflow workflow = startRefund("l10-stage");
 
+        // No cancel: after the 5 s window (skipped by the test server), all steps run.
         assertThat(resultOf(workflow)).isEqualTo("COMPLETED");
         assertThat(workflow.getStage()).isEqualTo("COMPLETED");  // query on a finished workflow (lesson 8)
     }
@@ -169,6 +171,7 @@ class L10CapstoneReferenceTest {
     @Test
     void cancelBeforePspStopsTheRefund() {
         CancellableRefundWorkflow workflow = startRefund("l10-cancel-early");
+        // The signal arrives before the PSP call, at the latest inside the 5 s cancel window.
         workflow.cancel("customer changed their mind");
 
         assertThat(resultOf(workflow)).isEqualTo("CANCELLED");
@@ -179,7 +182,9 @@ class L10CapstoneReferenceTest {
     @Test
     void cancelAfterPspIsIgnored() {
         CancellableRefundWorkflow workflow = newRefundStub("l10-cancel-late");
-        activities.whileInPsp = refundId -> workflow.cancel("too late");  // arrives during the PSP call
+        // The fake PSP sends the cancel signal itself, while it runs. So the signal surely arrives
+        // after the cut-off, when the workflow no longer looks at cancelRequested.
+        activities.whileInPsp = refundId -> workflow.cancel("too late");
         WorkflowClient.start(workflow::process, REQUEST);
 
         assertThat(resultOf(workflow)).isEqualTo("COMPLETED");
@@ -191,7 +196,7 @@ class L10CapstoneReferenceTest {
     @Test
     void queryLeavesNoTrace() {
         CancellableRefundWorkflow workflow = startRefund("l10-query");
-        resultOf(workflow);
+        resultOf(workflow);  // wait until it completes, so the history no longer grows
         int eventsBefore = Histories.events(client, "l10-query").size();
 
         workflow.getStage();
@@ -205,22 +210,25 @@ class L10CapstoneReferenceTest {
         CancellableRefundWorkflow workflow = startRefund("l10-replay");
         resultOf(workflow);
 
-        // Throws if the code no longer produces the commands recorded in the history.
+        // Replay the finished history against the current code (lesson 4). Throws if the code no longer produces the commands recorded in the history.
         WorkflowReplayer.replayWorkflowExecution(client.fetchHistory("l10-replay"), CancellableRefundWorkflow.Impl.class);
     }
 
+    /** A client-side handle for a new refund workflow with this ID. Creating it starts nothing. */
     private CancellableRefundWorkflow newRefundStub(String workflowId) {
         return client.newWorkflowStub(
                 CancellableRefundWorkflow.class,
                 WorkflowOptions.newBuilder().setTaskQueue(TASK_QUEUE).setWorkflowId(workflowId).build());
     }
 
+    /** Starts a refund and returns at once; the workflow runs on the worker. */
     private CancellableRefundWorkflow startRefund(String workflowId) {
         CancellableRefundWorkflow workflow = newRefundStub(workflowId);
         WorkflowClient.start(workflow::process, REQUEST);
         return workflow;
     }
 
+    /** Blocks until the workflow completes and returns its result. */
     private static String resultOf(CancellableRefundWorkflow workflow) {
         return WorkflowStub.fromTyped(workflow).getResult(String.class);
     }
