@@ -147,6 +147,10 @@ yourself, you need exactly these parts:
   line, or code after the last point any open execution has reached. Changing the order, number or
   type of commands before that point is not safe.
 - **Long histories make replay slow**, and replay happens after every deploy (lesson 9).
+- **Three ways to make a breaking change.** Patch the code with `Workflow.getVersion`: open
+  executions keep the old path, new ones take the new path. Or pin each execution to the worker
+  build it started on (worker versioning), and keep the old build running until its executions
+  finish. Or start a new workflow type and let the old one drain. Module 1.4 covers all three.
 
 ## Interview questions
 
@@ -240,7 +244,8 @@ Exercises:
    - (a) A random ID differs on replay. Use `Workflow.randomUUID()`, or derive the ID from the
      refund ID.
    - (b) Wall clock. Use `Workflow.currentTimeMillis()`, or decide in an activity.
-   - (c) Unstable order. Iterate a sorted copy, or a `TreeMap` or `LinkedHashMap`.
+   - (c) A `HashMap` itself is fine; its iteration order is not stable across JVM versions or
+     map builds. Iterate a sorted copy, a `TreeMap`, or a `LinkedHashMap` filled in a fixed order.
    - (d) I/O in workflow code. Make it an activity.
 2. One method per operation: `validate`, `reserve`, `submitToPsp`. A swap then changes the activity
    type at that position, and replay fails.
