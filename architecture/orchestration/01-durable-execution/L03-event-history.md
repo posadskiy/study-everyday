@@ -170,6 +170,10 @@ number. In the Web UI, find the workflow's input and the duration of `SubmitToPs
    notification activity has them". Argue against it, and propose the alternative.
 3. Predict which new event types appear in the history when a workflow sleeps 5 minutes between two
    activities. (Check in lesson 7.)
+4. Run the real-server part of the lab to the end. The PSP step takes 60 s, but
+   `startToCloseTimeout` is 30 s. The UI shows a second attempt, yet the refund completes after
+   about a minute. Why did it not fail after 5 attempts? Read `submitToPsp` in
+   `RefundActivitiesImpl`. What would happen with a real PSP?
 
 ## Answers
 
@@ -183,3 +187,11 @@ Exercises:
    show it in the UI. Pass the customer ID. Let the notification activity load the contact details
    itself.
 3. `TimerStarted` and `TimerFired`, plus a workflow task after the timer fires.
+4. `submitToPsp` uses `computeIfAbsent` on a `ConcurrentHashMap`. A second caller for the same
+   key blocks until the first computation ends. Attempt 1 starts at 0 s and sleeps inside it.
+   At 30 s it times out, and attempt 2 starts on the same worker at about 30.2 s. Attempt 2 does
+   not sleep its own 60 s: it waits for attempt 1's computation. At 60 s it gets the stored
+   reference, after about 29.8 s, just under its timeout, so it succeeds. Attempt 1's late result
+   is rejected. With a real PSP, each attempt waits its own 60 s, each one times out, and after 5
+   attempts the workflow fails. Every timed-out call may still refund at the PSP, so without an
+   idempotency key the customer could get up to 5 refunds.
