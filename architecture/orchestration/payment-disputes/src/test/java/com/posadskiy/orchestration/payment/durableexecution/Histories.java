@@ -1,60 +1,78 @@
 package com.posadskiy.orchestration.payment.durableexecution;
 
 import io.temporal.api.common.v1.Payloads;
-import io.temporal.api.enums.v1.EventType;
 import io.temporal.api.history.v1.HistoryEvent;
 import io.temporal.client.WorkflowClient;
 import io.temporal.common.WorkflowExecutionHistory;
 
-import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Collectors;
 
 /**
- * Helpers for reading event histories in the labs.
- *
- * <p>The SDK names event types like {@code EVENT_TYPE_ACTIVITY_TASK_SCHEDULED}; the CLI, the Web UI
- * and the lessons say {@code ActivityTaskScheduled}. {@link #print} uses the short form, so lab output
- * looks like the tables in the lessons.
+ * Reads event histories in the labs. Event names look like in the Web UI and the lessons:
+ * {@code ActivityTaskScheduled}, not the SDK's {@code EVENT_TYPE_ACTIVITY_TASK_SCHEDULED}.
  */
 final class Histories {
-
-    private static final String PREFIX = "EVENT_TYPE_";
 
     private Histories() {
     }
 
-    static List<EventType> eventTypes(WorkflowExecutionHistory history) {
-        return history.getEvents().stream().map(HistoryEvent::getEventType).toList();
+    /** Event names of the workflow's latest run, in order. */
+    static List<String> events(WorkflowClient client, String workflowId) {
+        return events(client.fetchHistory(workflowId));
     }
 
-    /** Event types of the latest run of {@code workflowId}. */
-    static List<EventType> eventTypes(WorkflowClient client, String workflowId) {
-        return eventTypes(client.fetchHistory(workflowId));
+    static List<String> events(WorkflowExecutionHistory history) {
+        return history.getEvents().stream().map(Histories::name).toList();
     }
 
-    static long count(List<EventType> types, EventType type) {
-        return types.stream().filter(type::equals).count();
+    /** Every input and result stored in the history, as the JSON text the server keeps. */
+    static List<String> payloads(WorkflowExecutionHistory history) {
+        List<String> payloads = new ArrayList<>();
+        for (HistoryEvent event : history.getEvents()) {
+            String payload = payload(event);
+            if (!payload.isEmpty()) {
+                payloads.add(payload);
+            }
+        }
+        return payloads;
     }
 
-    /** {@code EVENT_TYPE_ACTIVITY_TASK_SCHEDULED} -> {@code ActivityTaskScheduled}. */
-    static String shortName(EventType type) {
-        return Arrays.stream(type.name().substring(PREFIX.length()).split("_"))
-                .map(word -> word.charAt(0) + word.substring(1).toLowerCase())
-                .collect(Collectors.joining());
-    }
-
-    /** Prints one numbered line per event, like {@code temporal workflow show}. */
+    /** Prints one line per event, like {@code temporal workflow show}, with its payload if it has one. */
     static void print(String title, WorkflowExecutionHistory history) {
         System.out.println();
-        System.out.println("--- " + title + " (" + history.getEvents().size() + " events) ---");
+        System.out.println("--- " + title + " ---");
         for (HistoryEvent event : history.getEvents()) {
-            System.out.printf("%3d  %s%n", event.getEventId(), shortName(event.getEventType()));
+            System.out.printf("%3d  %-32s %s%n", event.getEventId(), name(event), payload(event));
         }
     }
 
-    /** The first payload as the JSON text that is stored in the history, e.g. {@code "validate:done"}. */
-    static String json(Payloads payloads) {
-        return payloads.getPayloads(0).getData().toStringUtf8();
+    /** EVENT_TYPE_ACTIVITY_TASK_SCHEDULED -> ActivityTaskScheduled */
+    private static String name(HistoryEvent event) {
+        StringBuilder name = new StringBuilder();
+        for (String word : event.getEventType().name().replace("EVENT_TYPE_", "").split("_")) {
+            name.append(word.charAt(0)).append(word.substring(1).toLowerCase());
+        }
+        return name.toString();
+    }
+
+    private static String payload(HistoryEvent event) {
+        if (event.hasWorkflowExecutionStartedEventAttributes()) {
+            return json(event.getWorkflowExecutionStartedEventAttributes().getInput());
+        }
+        if (event.hasActivityTaskScheduledEventAttributes()) {
+            return json(event.getActivityTaskScheduledEventAttributes().getInput());
+        }
+        if (event.hasActivityTaskCompletedEventAttributes()) {
+            return json(event.getActivityTaskCompletedEventAttributes().getResult());
+        }
+        if (event.hasWorkflowExecutionCompletedEventAttributes()) {
+            return json(event.getWorkflowExecutionCompletedEventAttributes().getResult());
+        }
+        return "";
+    }
+
+    private static String json(Payloads payloads) {
+        return payloads.getPayloadsCount() == 0 ? "" : payloads.getPayloads(0).getData().toStringUtf8();
     }
 }

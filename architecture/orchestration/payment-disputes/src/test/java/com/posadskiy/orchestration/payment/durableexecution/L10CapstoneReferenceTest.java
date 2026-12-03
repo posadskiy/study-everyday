@@ -23,7 +23,6 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
-import static io.temporal.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -34,13 +33,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  * is honoured only before the PSP call. It lives in test code so that the real
  * {@code RefundWorkflow} stays your exercise. Simplification: it returns the status as a
  * {@code String}; your version should return {@code RefundResult} with a new {@code CANCELLED} status.
- * Test names follow the acceptance table in S10; {@code breakingChangeIsDetected} is left for you.
+ * Test names follow the acceptance table in lesson 10; {@code breakingChangeIsDetected} is left for you.
  *
  * <p>Run: {@code mvn -q test -Dtest=L10CapstoneReferenceTest}
  */
 class L10CapstoneReferenceTest {
 
-    private static final String TASK_QUEUE = "s10-capstone";
+    private static final String TASK_QUEUE = "l10-capstone";
     private static final RefundRequest REQUEST = new RefundRequest("r-1", "p-1", 1999, "EUR");
 
     @WorkflowInterface
@@ -144,7 +143,7 @@ class L10CapstoneReferenceTest {
     private RecordingRefundActivities activities;
 
     @BeforeEach
-    void startTestServerAndWorker() {
+    void start() {
         env = TestWorkflowEnvironment.newInstance();
         Worker worker = env.newWorker(TASK_QUEUE);
         worker.registerWorkflowImplementationTypes(CancellableRefundWorkflow.Impl.class);
@@ -155,13 +154,13 @@ class L10CapstoneReferenceTest {
     }
 
     @AfterEach
-    void stopTestServer() {
+    void stop() {
         env.close();
     }
 
     @Test
     void stageAdvancesThroughTheSteps() {
-        CancellableRefundWorkflow workflow = startRefund("s10-stage");
+        CancellableRefundWorkflow workflow = startRefund("l10-stage");
 
         assertThat(resultOf(workflow)).isEqualTo("COMPLETED");
         assertThat(workflow.getStage()).isEqualTo("COMPLETED");  // query on a finished workflow (lesson 8)
@@ -169,7 +168,7 @@ class L10CapstoneReferenceTest {
 
     @Test
     void cancelBeforePspStopsTheRefund() {
-        CancellableRefundWorkflow workflow = startRefund("s10-cancel-early");
+        CancellableRefundWorkflow workflow = startRefund("l10-cancel-early");
         workflow.cancel("customer changed their mind");
 
         assertThat(resultOf(workflow)).isEqualTo("CANCELLED");
@@ -179,35 +178,35 @@ class L10CapstoneReferenceTest {
 
     @Test
     void cancelAfterPspIsIgnored() {
-        CancellableRefundWorkflow workflow = newRefundStub("s10-cancel-late");
+        CancellableRefundWorkflow workflow = newRefundStub("l10-cancel-late");
         activities.whileInPsp = refundId -> workflow.cancel("too late");  // arrives during the PSP call
         WorkflowClient.start(workflow::process, REQUEST);
 
         assertThat(resultOf(workflow)).isEqualTo("COMPLETED");
         assertThat(activities.calls).containsExactly("validate", "reserve", "psp", "ledger", "notify");
-        assertThat(Histories.eventTypes(client, "s10-cancel-late"))
-                .contains(EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED);  // recorded, but ignored
+        assertThat(Histories.events(client, "l10-cancel-late"))
+                .contains("WorkflowExecutionSignaled");  // recorded, but ignored
     }
 
     @Test
     void queryLeavesNoTrace() {
-        CancellableRefundWorkflow workflow = startRefund("s10-query");
+        CancellableRefundWorkflow workflow = startRefund("l10-query");
         resultOf(workflow);
-        int eventsBefore = Histories.eventTypes(client, "s10-query").size();
+        int eventsBefore = Histories.events(client, "l10-query").size();
 
         workflow.getStage();
         workflow.getStage();
 
-        assertThat(Histories.eventTypes(client, "s10-query")).hasSize(eventsBefore);
+        assertThat(Histories.events(client, "l10-query")).hasSize(eventsBefore);
     }
 
     @Test
     void replayStillWorks() throws Exception {
-        CancellableRefundWorkflow workflow = startRefund("s10-replay");
+        CancellableRefundWorkflow workflow = startRefund("l10-replay");
         resultOf(workflow);
 
         // Throws if the code no longer produces the commands recorded in the history.
-        WorkflowReplayer.replayWorkflowExecution(client.fetchHistory("s10-replay"), CancellableRefundWorkflow.Impl.class);
+        WorkflowReplayer.replayWorkflowExecution(client.fetchHistory("l10-replay"), CancellableRefundWorkflow.Impl.class);
     }
 
     private CancellableRefundWorkflow newRefundStub(String workflowId) {

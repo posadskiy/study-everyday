@@ -1,7 +1,6 @@
 package com.posadskiy.orchestration.payment.durableexecution;
 
 import io.temporal.api.common.v1.WorkflowExecution;
-import io.temporal.api.enums.v1.EventType;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowOptions;
 import io.temporal.client.WorkflowStub;
@@ -19,14 +18,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
 
-import static io.temporal.api.enums.v1.EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED;
-import static io.temporal.api.enums.v1.EventType.EVENT_TYPE_CHILD_WORKFLOW_EXECUTION_STARTED;
-import static io.temporal.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED;
-import static io.temporal.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_EXECUTION_CONTINUED_AS_NEW;
-import static io.temporal.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_EXECUTION_STARTED;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -36,7 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class L09ChildWorkflowsAndContinueAsNewTest {
 
-    private static final String TASK_QUEUE = "s09-children";
+    private static final String TASK_QUEUE = "l09-children";
 
     /** One evidence item; a real one would fetch, validate and upload. */
     @WorkflowInterface
@@ -108,7 +103,7 @@ class L09ChildWorkflowsAndContinueAsNewTest {
     private RecordingStepActivities activities;
 
     @BeforeEach
-    void startTestServerAndWorker() {
+    void start() {
         env = TestWorkflowEnvironment.newInstance();
         Worker worker = env.newWorker(TASK_QUEUE);
         worker.registerWorkflowImplementationTypes(
@@ -120,7 +115,7 @@ class L09ChildWorkflowsAndContinueAsNewTest {
     }
 
     @AfterEach
-    void stopTestServer() {
+    void stop() {
         env.close();
     }
 
@@ -128,23 +123,23 @@ class L09ChildWorkflowsAndContinueAsNewTest {
     void parentFansOutToChildrenThatEachHaveTheirOwnHistory() {
         CollectAllEvidenceWorkflow parent = client.newWorkflowStub(
                 CollectAllEvidenceWorkflow.class,
-                WorkflowOptions.newBuilder().setTaskQueue(TASK_QUEUE).setWorkflowId("s09-parent").build());
+                WorkflowOptions.newBuilder().setTaskQueue(TASK_QUEUE).setWorkflowId("l09-parent").build());
 
         assertThat(parent.run(3)).isEqualTo("item-0,item-1,item-2");
 
-        List<EventType> parentHistory = Histories.eventTypes(client, "s09-parent");
-        assertThat(Histories.count(parentHistory, EVENT_TYPE_CHILD_WORKFLOW_EXECUTION_STARTED)).isEqualTo(3);
+        List<String> parentEvents = Histories.events(client, "l09-parent");
+        assertThat(Collections.frequency(parentEvents, "ChildWorkflowExecutionStarted")).isEqualTo(3);
 
-        List<EventType> childHistory = Histories.eventTypes(client, "evidence-item-1");  // its own execution
-        assertThat(childHistory).first().isEqualTo(EVENT_TYPE_WORKFLOW_EXECUTION_STARTED);
-        assertThat(childHistory).last().isEqualTo(EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED);
+        List<String> childEvents = Histories.events(client, "evidence-item-1");  // its own history
+        assertThat(childEvents).first().isEqualTo("WorkflowExecutionStarted");
+        assertThat(childEvents).last().isEqualTo("WorkflowExecutionCompleted");
     }
 
     @Test
     void continueAsNewSplitsALongJobIntoRunsWithShortHistories() {
         PayoutBatchWorkflow workflow = client.newWorkflowStub(
                 PayoutBatchWorkflow.class,
-                WorkflowOptions.newBuilder().setTaskQueue(TASK_QUEUE).setWorkflowId("s09-batch").build());
+                WorkflowOptions.newBuilder().setTaskQueue(TASK_QUEUE).setWorkflowId("l09-batch").build());
 
         WorkflowExecution firstRun = WorkflowClient.start(workflow::run, 0, 8);
         String result = WorkflowStub.fromTyped(workflow).getResult(String.class);  // follows the chain of runs
@@ -154,14 +149,14 @@ class L09ChildWorkflowsAndContinueAsNewTest {
                 "payout-0", "payout-1", "payout-2", "payout-3", "payout-4", "payout-5", "payout-6", "payout-7");
 
         // The first run holds only its own three payouts and ends by handing over to the next run.
-        WorkflowExecutionHistory firstRunHistory = client.fetchHistory("s09-batch", firstRun.getRunId());
+        WorkflowExecutionHistory firstRunHistory = client.fetchHistory("l09-batch", firstRun.getRunId());
         Histories.print("first run of the batch", firstRunHistory);
-        assertThat(Histories.count(Histories.eventTypes(firstRunHistory), EVENT_TYPE_ACTIVITY_TASK_SCHEDULED))
-                .isEqualTo(PayoutBatchWorkflow.BATCH);
-        assertThat(Histories.eventTypes(firstRunHistory)).last().isEqualTo(EVENT_TYPE_WORKFLOW_EXECUTION_CONTINUED_AS_NEW);
+        List<String> firstRunEvents = Histories.events(firstRunHistory);
+        assertThat(Collections.frequency(firstRunEvents, "ActivityTaskScheduled")).isEqualTo(PayoutBatchWorkflow.BATCH);
+        assertThat(firstRunEvents).last().isEqualTo("WorkflowExecutionContinuedAsNew");
 
         // Same workflow ID, new run ID: getResult above followed the chain to the last run.
-        String lastRunId = client.newUntypedWorkflowStub("s09-batch").describe()
+        String lastRunId = client.newUntypedWorkflowStub("l09-batch").describe()
                 .getWorkflowExecutionInfo().getExecution().getRunId();
         assertThat(lastRunId).isNotEqualTo(firstRun.getRunId());
     }

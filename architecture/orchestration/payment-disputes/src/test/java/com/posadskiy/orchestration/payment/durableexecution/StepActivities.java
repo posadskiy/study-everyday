@@ -9,17 +9,16 @@ import java.time.Duration;
 /**
  * The smallest possible activities, shared by the labs.
  *
- * <p>{@code step("validate")} stands for "do the validate step" and returns {@code "validate:done"},
- * so a test can see which result went back to which call. A real interface has one method per
- * operation ({@code reserveFunds}, {@code submitToPsp}); one generic {@code step(String)} is used
- * here on purpose, because lesson 4 shows the bug it hides.
+ * <p>{@code step("validate")} stands for "do the validate step" and returns {@code "validate:done"}.
+ * A real interface has one method per operation ({@code reserveFunds}, {@code submitToPsp}). One
+ * generic {@code step(String)} is used here on purpose: lesson 4 shows the bug it hides.
  */
 @ActivityInterface
 public interface StepActivities {
 
     String step(String name);
 
-    /** A second activity type, used only to show what a changed activity type does to replay. */
+    /** A second activity type. Lesson 4 uses it to change the activity type of a call. */
     void audit(String name);
 
     /** The stub a workflow uses to call these activities. Call it only from workflow code. */

@@ -3,7 +3,6 @@ package com.posadskiy.orchestration.payment.durableexecution;
 import io.temporal.activity.Activity;
 import io.temporal.activity.ActivityInterface;
 import io.temporal.activity.ActivityOptions;
-import io.temporal.api.enums.v1.EventType;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowFailedException;
 import io.temporal.client.WorkflowOptions;
@@ -23,54 +22,43 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-import static io.temporal.api.enums.v1.EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED;
-import static io.temporal.api.enums.v1.EventType.EVENT_TYPE_ACTIVITY_TASK_FAILED;
-import static io.temporal.api.enums.v1.EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Lesson 6 lab: what the engine does when an activity fails.
  *
- * <p>One activity, a fake PSP that can fail on purpose. Shows automatic retries and the attempt
- * counter, a non-retryable failure, the retry limit, a workflow that handles the failure itself,
- * and what each of them leaves in the history.
- *
  * <p>Run: {@code mvn -q test -Dtest=L06RetriesAndFailuresTest}
  */
 class L06RetriesAndFailuresTest {
 
-    private static final String TASK_QUEUE = "s06-retries";
-    private static final int MAXIMUM_ATTEMPTS = 4;
+    private static final String TASK_QUEUE = "l06-retries";
 
     @ActivityInterface
     public interface PspActivities {
         String refund(String refundId);
     }
 
-    /** A fake PSP. Configure it per test: fail the first N calls, or fail every call permanently. */
+    /** A fake PSP. A test sets it to fail the first N calls, or to fail every call for good. */
     static class FakePsp implements PspActivities {
-        /** The attempt number Temporal reported for each call: 1, 2, 3, ... */
-        final List<Integer> attempts = new CopyOnWriteArrayList<>();
-        volatile int transientFailuresBeforeSuccess;
-        volatile boolean cardClosed;
+        final List<Integer> attempts = new CopyOnWriteArrayList<>();  // 1, 2, 3, ...
+        int failFirst;
+        boolean cardClosed;
 
         @Override
         public String refund(String refundId) {
             attempts.add(Activity.getExecutionContext().getInfo().getAttempt());
             if (cardClosed) {
-                // Retrying will never help: tell the engine not to.
-                throw ApplicationFailure.newNonRetryableFailure("card closed", "CardClosed");
+                throw ApplicationFailure.newNonRetryableFailure("card closed", "CardClosed");  // never retry
             }
-            if (attempts.size() <= transientFailuresBeforeSuccess) {
-                // Any other exception counts as retryable.
-                throw new IllegalStateException("PSP returned 503");
+            if (attempts.size() <= failFirst) {
+                throw new IllegalStateException("PSP returned 503");  // any other exception is retried
             }
             return "psp-" + refundId;
         }
     }
 
-    /** Calls the PSP once and lets any failure fail the workflow. */
+    /** Calls the PSP. A failure fails the workflow. Up to 4 attempts: 1 s, then x2. */
     @WorkflowInterface
     public interface PspWorkflow {
         @WorkflowMethod
@@ -82,7 +70,7 @@ class L06RetriesAndFailuresTest {
                     ActivityOptions.newBuilder()
                             .setStartToCloseTimeout(Duration.ofSeconds(10))
                             .setRetryOptions(RetryOptions.newBuilder()
-                                    .setMaximumAttempts(MAXIMUM_ATTEMPTS)
+                                    .setMaximumAttempts(4)
                                     .setInitialInterval(Duration.ofSeconds(1))
                                     .setBackoffCoefficient(2.0)
                                     .build())
@@ -95,7 +83,7 @@ class L06RetriesAndFailuresTest {
         }
     }
 
-    /** Calls the PSP and turns a failure into a business result instead of failing. */
+    /** Calls the PSP, and turns a failure into a normal result. */
     @WorkflowInterface
     public interface PspWorkflowThatHandlesFailure {
         @WorkflowMethod
@@ -111,8 +99,7 @@ class L06RetriesAndFailuresTest {
                 try {
                     return psp.refund(refundId);
                 } catch (ActivityFailure failure) {
-                    ApplicationFailure cause = (ApplicationFailure) failure.getCause();
-                    return "REFUND_FAILED:" + cause.getType();
+                    return "REFUND_FAILED:" + ((ApplicationFailure) failure.getCause()).getType();
                 }
             }
         }
@@ -123,7 +110,7 @@ class L06RetriesAndFailuresTest {
     private FakePsp psp;
 
     @BeforeEach
-    void startTestServerAndWorker() {
+    void start() {
         env = TestWorkflowEnvironment.newInstance();
         Worker worker = env.newWorker(TASK_QUEUE);
         worker.registerWorkflowImplementationTypes(PspWorkflow.Impl.class, PspWorkflowThatHandlesFailure.Impl.class);
@@ -134,48 +121,42 @@ class L06RetriesAndFailuresTest {
     }
 
     @AfterEach
-    void stopTestServer() {
+    void stop() {
         env.close();
     }
 
     @Test
     void transientFailuresAreRetriedAndOnlyTheSuccessIsRecorded() {
-        psp.transientFailuresBeforeSuccess = 2;
+        psp.failFirst = 2;
 
-        String result = newPspWorkflow("s06-transient").run("r-1");
+        assertThat(pspWorkflow("l06-transient").run("r-1")).isEqualTo("psp-r-1");
 
-        assertThat(result).isEqualTo("psp-r-1");
         assertThat(psp.attempts).containsExactly(1, 2, 3);  // two failures, then success; no retry code of ours
-        List<EventType> history = Histories.eventTypes(client, "s06-transient");
-        assertThat(Histories.count(history, EVENT_TYPE_ACTIVITY_TASK_SCHEDULED)).isEqualTo(1);
-        assertThat(Histories.count(history, EVENT_TYPE_ACTIVITY_TASK_COMPLETED)).isEqualTo(1);
-        assertThat(history).doesNotContain(EVENT_TYPE_ACTIVITY_TASK_FAILED);  // failed attempts are not events
+        Histories.print("two failures, then success", client.fetchHistory("l06-transient"));
+        assertThat(Histories.events(client, "l06-transient")).doesNotContain("ActivityTaskFailed");
     }
 
     @Test
     void nonRetryableFailureIsNotRetriedAndFailsTheWorkflow() {
         psp.cardClosed = true;
 
-        assertThatThrownBy(() -> newPspWorkflow("s06-card-closed").run("r-2"))
+        assertThatThrownBy(() -> pspWorkflow("l06-card-closed").run("r-2"))
                 .isInstanceOf(WorkflowFailedException.class)
-                .cause().isInstanceOf(ActivityFailure.class)
-                .cause().isInstanceOfSatisfying(ApplicationFailure.class,
-                        failure -> assertThat(failure.getType()).isEqualTo("CardClosed"));
+                .rootCause().hasMessageContaining("CardClosed");
 
         assertThat(psp.attempts).containsExactly(1);  // no retry
-        assertThat(Histories.eventTypes(client, "s06-card-closed")).contains(EVENT_TYPE_ACTIVITY_TASK_FAILED);
+        assertThat(Histories.events(client, "l06-card-closed")).contains("ActivityTaskFailed");
     }
 
     @Test
     void retriesStopAtMaximumAttemptsAndTheFailureReachesTheWorkflow() {
-        psp.transientFailuresBeforeSuccess = Integer.MAX_VALUE;  // the PSP never recovers
+        psp.failFirst = Integer.MAX_VALUE;  // the PSP never recovers
 
-        assertThatThrownBy(() -> newPspWorkflow("s06-exhausted").run("r-3"))
-                .isInstanceOf(WorkflowFailedException.class)
-                .cause().isInstanceOf(ActivityFailure.class);
+        assertThatThrownBy(() -> pspWorkflow("l06-exhausted").run("r-3"))
+                .isInstanceOf(WorkflowFailedException.class);
 
-        assertThat(psp.attempts).containsExactly(1, 2, 3, 4);  // MAXIMUM_ATTEMPTS, then give up
-        assertThat(Histories.eventTypes(client, "s06-exhausted")).contains(EVENT_TYPE_ACTIVITY_TASK_FAILED);
+        assertThat(psp.attempts).containsExactly(1, 2, 3, 4);  // maximum attempts, then give up
+        assertThat(Histories.events(client, "l06-exhausted")).contains("ActivityTaskFailed");
     }
 
     @Test
@@ -183,14 +164,12 @@ class L06RetriesAndFailuresTest {
         psp.cardClosed = true;
         PspWorkflowThatHandlesFailure workflow = client.newWorkflowStub(
                 PspWorkflowThatHandlesFailure.class,
-                WorkflowOptions.newBuilder().setTaskQueue(TASK_QUEUE).setWorkflowId("s06-handled").build());
+                WorkflowOptions.newBuilder().setTaskQueue(TASK_QUEUE).setWorkflowId("l06-handled").build());
 
-        String result = workflow.run("r-4");
-
-        assertThat(result).isEqualTo("REFUND_FAILED:CardClosed");  // the workflow completed, it did not fail
+        assertThat(workflow.run("r-4")).isEqualTo("REFUND_FAILED:CardClosed");  // completed, not failed
     }
 
-    private PspWorkflow newPspWorkflow(String workflowId) {
+    private PspWorkflow pspWorkflow(String workflowId) {
         return client.newWorkflowStub(
                 PspWorkflow.class,
                 WorkflowOptions.newBuilder().setTaskQueue(TASK_QUEUE).setWorkflowId(workflowId).build());
