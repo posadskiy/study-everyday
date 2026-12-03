@@ -193,7 +193,7 @@ write carries a fencing token.
 
 **Server loops.**
 
-- A transfer processor that moves tasks from the outbox into task queues.
+- An outbox processor that moves tasks into task queues.
 - A timer processor that fires due timers and timeouts, and appends their events.
 - Long-poll endpoints for workflow tasks and activity tasks.
 - An inbox for signals and updates, drained into the next workflow task.
@@ -204,7 +204,7 @@ write carries a fencing token.
 - A deterministic scheduler for workflow code that runs one thread at a time.
 - A cursor that replays events and compares each command the code emits with the next recorded
   event.
-- Recorded time, randomness and version markers.
+- Recorded time and randomness.
 - An activity runner that reports results with a task token, so the late results of old attempts
   are rejected.
 

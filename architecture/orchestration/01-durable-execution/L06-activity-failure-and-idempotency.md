@@ -97,12 +97,12 @@ the second reason activities must be idempotent.
 
 ## Under the hood
 
-An activity task carries an opaque **task token**: the serialized namespace, workflow ID, run ID,
-`scheduled_event_id` and attempt number. The worker sends the same token back with
-`RespondActivityTaskCompleted` or `RespondActivityTaskFailed`. History looks up the pending activity
-in mutable state. If it is gone, or the attempt number differs, the call is rejected with "not
-found". This is how the engine ignores the late result of an attempt that already timed out. The
-work is not stopped, but its answer is thrown away.
+An activity task carries an opaque **task token**: the serialized namespace (Temporal's tenant),
+workflow ID, run ID, `scheduled_event_id` and attempt number. The worker sends the same token back
+with `RespondActivityTaskCompleted` or `RespondActivityTaskFailed`. History looks up the pending
+activity in mutable state. If it is gone, or the attempt number differs, the call is rejected with
+"not found". This is how the engine ignores the late result of an attempt that already timed out.
+The work is not stopped, but its answer is thrown away.
 
 Retries run on the server. On a failure, the SDK sends a `Failure`: message, stack trace,
 `ApplicationFailureInfo` with `type` and `non_retryable`, and the cause chain. History checks it
@@ -114,10 +114,11 @@ retry. No event is written. Each timeout is a timer task too, tagged with the at
 to. A timer that fires for an old attempt is ignored.
 
 A heartbeat is a `RecordActivityTaskHeartbeat` call. It stores the time and the details in the
-pending activity, so the next attempt can read them. The Java SDK throttles heartbeats to about 80 %
-of the heartbeat timeout. The response carries `cancel_requested`. This is how a workflow's
-cancellation reaches running activity code. On the receiving side, idempotency keys live in a table
-like this:
+pending activity, so the next attempt can read them. The Java SDK does not send every call: it
+sends at most one heartbeat per 80 % of the heartbeat timeout, and keeps only the latest details in
+between. If the attempt has already timed out, the server answers "not found", and `heartbeat()`
+throws. This is the only way a running activity learns that the engine gave up on it. On the
+receiving side, idempotency keys live in a table like this:
 
 ```sql
 idempotency(key PRIMARY KEY, request_hash, status, response, created_at)

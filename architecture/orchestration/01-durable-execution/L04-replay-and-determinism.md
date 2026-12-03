@@ -103,33 +103,34 @@ Two lessons from this:
 
 The Java SDK runs workflow code in a `DeterministicRunner`. Workflow threads are real Java threads.
 But a global lock lets only one of them run at a time. A thread gives the lock back only when it
-blocks on an SDK primitive: `Promise.get()`, `Workflow.await`, `Workflow.sleep`. One workflow task
-is a loop:
+blocks on an SDK call: `Promise.get()`, `Workflow.sleep`, or an activity call waiting for its
+result. One workflow task is a loop:
 
 1. Apply the new events. Each one resolves a promise with its recorded result.
-2. Call `runUntilAllBlocked()`.
+2. Call `runUntilAllBlocked()`: run the threads one by one until all of them are blocked again.
 3. Collect the commands the code produced.
 
 The scheduling order is fixed, and every wake-up comes from an event. So the same history always
 drives the code through the same path.
 
-State machines do the matching: `WorkflowStateMachines`, with one machine per command (activity,
-timer, child, marker). Each command the code issues gets the next position in a sequence. While
-events remain in the history, the SDK takes the next event that a command produced, and checks it
-against the next command. It must have the same command type and the same activity or timer
-identity. If not: `TMPRL1100`. After the match, the result is routed by the event's ID, not by
+Matching is done by `WorkflowStateMachines`, with one small state machine per command: one per
+activity call, one per timer. There are two kinds of events. Some exist because the code issued a
+command: `ActivityTaskScheduled`, `TimerStarted`. Others bring results from outside:
+`ActivityTaskCompleted`, `TimerFired`. During replay, the SDK takes the next event of the first kind
+and checks it against the next command the code issued. It must have the same command type and the
+same activity type or timer. If not: `TMPRL1100`. The results are then delivered by event ID, not by
 arguments. This is the blind spot at code level. The third `ScheduleActivityTask` command is paired
-with the third `ActivityTaskScheduled` event, whatever its input was. `Workflow.currentTimeMillis()`
-returns the time stored on the workflow task being replayed. `Workflow.randomUUID()` draws from a
-generator seeded the same way on every replay of a run. This is how these calls stay stable.
+with the third `ActivityTaskScheduled` event, whatever its input was.
 
-`Workflow.getVersion("change-id", min, max)` is the escape hatch for deploys (module 1.4). On the
-first execution, it records a `MarkerRecorded` event with the chosen version. On replay, it reads
-the marker. So old executions keep the old branch. To build replay yourself, you need exactly this:
+`Workflow.currentTimeMillis()` returns the time stored in the history for the workflow task being
+replayed, so it is the same on every replay. `Workflow.randomUUID()` draws from a generator seeded
+with a value fixed for the run, so it gives the same UUIDs in the same order. To build replay
+yourself, you need exactly these parts:
 
 - a cursor over the events;
 - a coroutine or single-lock scheduler for the user code;
-- a compare-or-fail step on every command the code emits.
+- a compare-or-fail step on every command the code emits;
+- recorded values for time and randomness.
 
 ## In production
 

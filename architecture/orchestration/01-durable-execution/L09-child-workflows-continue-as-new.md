@@ -70,26 +70,28 @@ next run.
 
 ## Under the hood
 
-A child start is a chain across shards, not one transaction:
+A child start is a chain across shards, not one transaction. The parent and the child have
+different workflow IDs, so they usually live on different shards, owned by different hosts. It
+works like the outbox from lesson 2:
 
-1. The parent's command records `StartChildWorkflowExecutionInitiated`, together with a transfer
-   task on the parent's shard.
-2. The transfer processor calls the child's shard to create the execution. The call carries the
-   child's workflow ID and a request ID, so a repeated call after a crash does not create a second
-   child.
+1. The parent's command records `StartChildWorkflowExecutionInitiated`, together with an outbox
+   record "start this child" on the parent's shard.
+2. A background processor reads the record and calls the child's shard to create the execution. The
+   call carries the child's workflow ID and a request ID, so a repeated call after a crash does not
+   create a second child.
 3. The parent records `ChildWorkflowExecutionStarted`.
-4. When the child closes, its shard sends a similar task back. The parent records
+4. When the child closes, its shard sends a similar record back. The parent records
    `ChildWorkflowExecutionCompleted` (or `Failed`) and gets a workflow task.
 
-The parent close policy works the same way: a task runs when the parent closes. In the SDK,
-`Async.function` starts a new workflow thread in the deterministic runner. `Promise.allOf(...).get()`
-parks the parent's thread until every child result event has resolved its promise.
+The parent close policy works the same way: a record is processed when the parent closes. In the
+SDK, `Async.function` starts a new workflow thread. `Promise.allOf(...).get()` blocks the parent's
+thread until every child result event has resolved its promise.
 
 Continue-as-new is atomic, because both runs share a workflow ID, and so a shard. One transaction
 does three things. It closes the current run with `WorkflowExecutionContinuedAsNew`. It creates the
-new run, with its arguments in `WorkflowExecutionStarted`. And it moves the `current_executions`
-pointer for that workflow ID to the new run ID. Clients that address the workflow by ID follow the
-pointer. So signals and queries reach the new run.
+new run, with its arguments in `WorkflowExecutionStarted`. And it updates `current_executions`, the
+table that maps a workflow ID to its current run ID. Clients that address the workflow by ID read
+this table. So signals and queries reach the new run.
 
 History checks the size and event count of every execution on each write. The documented limits: a
 warning at about 10 K events or 10 MB, and a hard limit at about 50 K events or 50 MB. A workflow

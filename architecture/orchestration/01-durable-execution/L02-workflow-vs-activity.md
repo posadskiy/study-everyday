@@ -93,21 +93,24 @@ in the workflow.
 
 ## Under the hood
 
-A worker is a gRPC client with two loops. One loop long-polls the server for workflow tasks
-(`PollWorkflowTaskQueue`). The other long-polls for activity tasks (`PollActivityTaskQueue`). A poll
-waits up to a minute until work arrives. A workflow task carries the workflow's event history.
+A worker is a gRPC client with two loops. One loop polls the server for workflow tasks
+(`PollWorkflowTaskQueue`): "run this workflow's code until it blocks". The other polls for activity
+tasks (`PollActivityTaskQueue`): "run this activity method". Both are long polls: the server holds
+the request open until a task arrives, or for up to a minute. A workflow task carries the
+workflow's event history.
 
 A workflow task is short: it runs in milliseconds, only to decide what to do next and which
-commands to ask for. An activity task can be long-running work.
+commands to ask for. A command is a request to the server, like "schedule activity SubmitToPsp" or
+"complete the workflow". An activity task can be long-running work.
 
-The Java SDK runs your workflow method on its own thread, under a deterministic scheduler. Only one
-workflow thread runs at a time. A call like `activities.submitToPsp(...)` does not run anything. It
-records a `ScheduleActivityTask` command and parks the thread on a promise. When every thread is
-parked, the SDK sends the commands back (`RespondWorkflowTaskCompleted`). It keeps the parked state
-in a cache. The next task for this workflow goes to this worker's "sticky" queue and carries only
-the new events, not the whole history. A sticky queue is a private task queue that only this one
-worker polls. The server uses it to send a workflow back to the worker that already has it in
-memory.
+The Java SDK runs your workflow method on its own thread. Only one workflow thread runs at a time,
+in a fixed order, so the same history always gives the same run. A call like
+`activities.submitToPsp(...)` does not run anything. It records a `ScheduleActivityTask` command and
+blocks the thread on a promise, the SDK's own future. When every thread is blocked, the SDK sends
+the commands back (`RespondWorkflowTaskCompleted`). It keeps the blocked workflow in a cache. The
+next task for this workflow goes to this worker's "sticky" queue and carries only the new events,
+not the whole history. A sticky queue is a private task queue that only this one worker polls. The
+server uses it to send a workflow back to the worker that already has it in memory.
 
 An activity task is a plain RPC, turned around. The worker gets the activity name and the
 serialized arguments. It calls your Spring bean (`RefundActivitiesImpl`) with ordinary Java. Then it
@@ -117,17 +120,19 @@ next attempt with the backoff from the retry policy. The engine records only the
 Side effects inside the activity are invisible to it, like the fake PSP map in the JVM here. Lesson
 5 uses this weakness.
 
-On the server, Frontend accepts the gRPC calls. History owns each workflow: the workflow ID is
-hashed to a shard, and one host owns each shard. Matching serves the task queues. History writes the
-new events, the workflow's current state and an internal "transfer task" in one database
-transaction. Then a background processor pushes this task to Matching. This is the transactional
-outbox pattern. To build the same thing from scratch, you need:
+On the server, Frontend accepts the gRPC calls. History stores each workflow: the workflow ID is
+hashed to a shard, and one host owns each shard, so one host writes each workflow. Matching serves
+the task queues. History writes the new events, the workflow's current state and a record "put
+this task on the queue" in one database transaction. A background processor then reads that record
+and pushes the task to Matching. This is the transactional outbox pattern: if the host dies between
+the commit and the push, the record is still there, and the task is pushed later. To build the same
+thing from scratch, you need:
 
 - an append-only event table per workflow;
 - a task-queue table or a broker, which workers poll;
 - a single writer per workflow (a lease or a shard);
 - an outbox from the event log to the queues;
-- durable timers;
+- durable timers, for timeouts and retries;
 - a client library that replays code against the log and turns blocking calls into commands.
 
 ## In production
