@@ -46,10 +46,13 @@ Two traps, both measured here:
 
 The server is several services. **Frontend** takes the gRPC API calls. **History** owns workflow
 state, sharded by workflow ID, and fires timers. **Matching** owns task queues. A task queue is
-split into partitions (4 by default), owned by different Matching hosts. Say a task arrives and a
-poller is already waiting. Then Matching hands the task over in memory ("sync match"), and nothing
-is written. Otherwise, the task is stored in the database and served from there later. Adding
-workers scales the execution of your code. It does not scale History or its database.
+split into partitions (4 by default), spread over the Matching hosts, so one busy queue can use
+several machines. Locally, `temporal server start-dev` runs all these services in one process, with
+one port for clients (7233) and one for the Web UI (8233). There is one Matching, so it owns all 4
+partitions. Say a task arrives and a poller is already waiting. Then Matching hands the task over in
+memory ("sync match"), and nothing is written. Otherwise, the task is stored in the database and
+served from there later. Adding workers scales the execution of your code. It does not scale History
+or its database.
 
 In the Java SDK, `WorkerFactory` creates one `Worker` per task queue. It contains a workflow worker
 and an activity worker. Each has poller threads and a fixed number of execution slots
