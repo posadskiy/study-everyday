@@ -50,8 +50,9 @@ follows right away. Each signal call carries a request ID, and History keeps rec
 state. So when the SDK retries one call, the server does not deliver the signal twice. A new call
 from your code gets a new ID, so your handler still has to tolerate duplicates. On replay, a signal
 is delivered at its position in the history. So state built from signals is rebuilt exactly.
-Signalling a workflow that does not exist or is closed fails. Signal-with-start creates the
-execution and appends the signal in one History transaction.
+Signalling a workflow that does not exist or is closed fails. Signal-with-start sends a signal and
+starts the workflow first if it does not exist yet. History does both in one transaction, so two
+callers cannot create two workflows.
 
 **Queries.** A query goes to Matching. Matching routes it to the sticky queue of the worker that
 has the execution in its cache. Otherwise, any worker replays the history first. The SDK runs the
@@ -59,15 +60,15 @@ handler in read-only mode: starting an activity or a timer inside it throws. Thi
 things. A query fails until the first workflow task has completed. And a query on a closed workflow
 still works, because the worker replays the history. This lasts as long as the history is kept.
 
-**Updates.** An update is not an event when it arrives. History keeps it in an in-memory registry
-and attaches it to the next workflow task as a protocol **message**, separate from the events. The
-worker runs the validator:
+**Updates.** An update is not an event when it arrives. History keeps it in memory and sends it
+with the next workflow task, in a separate list of **messages** next to the events. The worker runs
+the validator:
 
 - If the validator throws, the worker returns a rejection. History writes nothing about the update.
-  The workflow task it came with may still show up as an empty triplet.
+  The workflow task it came with may still show up as three task events with nothing between them.
 - If it passes, the worker returns an acceptance. History writes `WorkflowExecutionUpdateAccepted`.
   After the handler finishes, History writes `...UpdateCompleted` with the result. This releases
-  the caller's long-poll.
+  the caller, whose call was a long poll waiting for this result.
 
 An update to a finished workflow is refused before any validator runs. From scratch: an inbox per
 workflow, drained into the next workflow task, plus a response channel where the caller waits.

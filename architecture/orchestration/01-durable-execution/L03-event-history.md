@@ -58,21 +58,24 @@ An event is a protobuf `HistoryEvent`. It has a dense `event_id` (1, 2, 3, ...),
 attributes for that type. Events point at each other by ID. `ActivityTaskCompleted` carries the
 `scheduled_event_id` of its `ActivityTaskScheduled`. This is how the SDK routes a result to the
 call that asked for it. Arguments and results are `Payload`s: bytes plus metadata such as
-`encoding: json/plain`. The SDK's data converter produces them (Jackson in Java). The server never
-parses them. So a payload codec on the client can compress or encrypt them.
+`encoding: json/plain`. The SDK's data converter turns your objects into payloads (Jackson in
+Java). The server never parses them, it only stores bytes. So you can plug a codec into the client
+that compresses or encrypts the bytes, and the server keeps working.
 
 On the server, each workflow has two records, written together. The events go into a history table
 (`history_node` in the SQL schema), appended in batches. Next to it is **mutable state**: one row
 per execution in `executions`, with side tables. It holds the next event ID, pending activities with
 their attempt and last failure, pending timers and pending children. Mutable state is why retries
-are invisible in the history: they update the pending activity, not the log. A write is a
-conditional update. It commits only if the shard's owner (`range_id`) and the execution's version
-are still what this host read. So two hosts can never both append. From scratch:
+are invisible in the history: they update the pending activity, not the log. Every write is
+optimistic. It commits only if two values are still what this host read: the shard's `range_id`,
+which grows each time a host takes over the shard, and the execution's version. A host that lost the
+shard, or raced another writer, fails to commit. From scratch:
 
 ```sql
 events(workflow_id, event_id, type, data, PRIMARY KEY (workflow_id, event_id))
 -- plus one state row per workflow; every append is one transaction that ends with:
 UPDATE state SET next_event_id = :n + :k WHERE id = :id AND next_event_id = :n
+-- 0 rows updated: someone else appended first; reload and try again
 ```
 
 ## What is not in the history

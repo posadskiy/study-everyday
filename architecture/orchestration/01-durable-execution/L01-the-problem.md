@@ -69,9 +69,11 @@ step_result(workflow_id, seq, name, output, PRIMARY KEY (workflow_id, seq))
 ```
 
 `<T> T step(String name, Supplier<T> fn)` increments a counter and reads the row for that `seq`. If
-the row exists, it returns the stored output. If not, it runs `fn` and inserts the row. Recovery is
-a scanner. It takes over workflows whose lease has expired, and runs the workflow function again
-from the first line:
+the row exists, it returns the stored output. If not, it runs `fn` and inserts the row. The counter
+starts at 0 on every run, so the third `step()` call always maps to row 3. A lease is a lock with an
+expiry: the process running a workflow holds it and renews it, and if the process dies, the lease
+runs out on its own. Recovery is a scanner. It takes over workflows whose lease has expired, and
+runs the workflow function again from the first line:
 
 ```sql
 UPDATE workflow SET lease_owner = :me, lease_until = now() + interval '30 seconds'
@@ -88,9 +90,9 @@ At the same time, a second worker runs the same workflow. The fix is a fencing t
 increments `lease_version`, and every insert checks it (`... WHERE workflow.lease_version = :mine`).
 The old worker's writes then fail.
 
-Temporal adds more on top of this sketch. A waiting workflow holds no thread and no lease. Progress
-is split into short tasks, and queues hand them out. Waits become timers on the server. Messages go
-into the same log. The log is sharded across servers. Lessons 2–9 cover these parts one by one.
+One limit of the sketch: a workflow holds its process and its lease from the first step to the
+last. A refund that waits two days for the PSP holds them for two days. Temporal removes this, and
+the next lessons show how.
 
 ## In production
 

@@ -61,14 +61,14 @@ A timer is two records on the History shard, written in the same transaction as 
 - a **timer task** in the shard's timer queue (`timer_tasks` in the SQL schema), ordered by fire
   time.
 
-Each shard has a timer queue processor. It reads the tasks that are due soon into memory. When one
-is due, it checks that the pending timer still exists. A cancelled timer leaves its task behind,
-and the processor skips it. Then it writes `TimerFired` and schedules a workflow task, in one
-transaction. Firing is "at or after" the deadline: a worker still has to pick up the workflow task.
-So do not use timers for sub-second precision.
+Each shard has a timer queue processor. It loads the tasks that are due in the next few seconds into
+memory. When one is due, it checks that the pending timer still exists. A cancelled timer leaves
+its task behind, and the processor skips it. Then it writes `TimerFired` and schedules a workflow
+task, in one transaction. Firing is "at or after" the deadline: a worker still has to pick up the
+workflow task. So do not use timers for sub-second precision.
 
 `Workflow.await(timeout, condition)` is a timer plus a condition. The SDK issues a start-timer
-command. Then it checks the condition again after every batch of events the runner applies. If the
+command. Then, each time a workflow task delivers new events, it checks the condition again. If the
 condition turns true first, the code continues and simply stops waiting on the timer. The Java SDK
 sends no cancel command here, so the history has no `TimerCanceled` (the lab shows this). If the
 workflow is still open when the timer fires, `TimerFired` is recorded and ignored. If the timer
@@ -80,12 +80,10 @@ activity runs, it jumps to the next timer. So thirty days pass in milliseconds. 
 moves the clock by hand. A real server waits real time. From scratch:
 
 - a table `timers(fire_at, workflow_id, timer_id)` with an index on `fire_at`;
-- a loop that claims due rows with `FOR UPDATE SKIP LOCKED`;
+- a loop that claims due rows with `FOR UPDATE SKIP LOCKED`, so several processes can share the
+  work;
 - a fire step that is idempotent: check that the timer is still pending before you append the
-  event.
-
-Systems that need many short timers in memory use a hierarchical timing wheel instead of a sorted
-table.
+  event. A crash after the append, before the row is removed, must not fire the timer twice.
 
 ## In production
 

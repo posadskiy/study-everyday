@@ -48,28 +48,31 @@ The server is several services. **Frontend** takes the gRPC API calls. **History
 state, sharded by workflow ID, and fires timers. **Matching** owns task queues. A task queue is
 split into partitions (4 by default), owned by different Matching hosts. Say a task arrives and a
 poller is already waiting. Then Matching hands the task over in memory ("sync match"), and nothing
-is written. Otherwise, the task is stored and served from the backlog later. Adding workers scales
-the execution of your code. It does not scale History or its database.
+is written. Otherwise, the task is stored in the database and served from there later. Adding
+workers scales the execution of your code. It does not scale History or its database.
 
 In the Java SDK, `WorkerFactory` creates one `Worker` per task queue. It contains a workflow worker
 and an activity worker. Each has poller threads and a fixed number of execution slots
 (`maxConcurrentActivityExecutionSize`, 200 by default). A poller asks for a task only when a slot is
-free. So a busy worker stops polling. The backlog shows up as schedule-to-start latency on the
-server, not as an overloaded process. A long poll is an ordinary gRPC call. The server holds it for
-up to about a minute. An empty response just means "poll again".
+free. So a busy worker stops polling, and tasks wait on the server. You see this as
+schedule-to-start latency: the time a task waits in the queue before a worker takes it. The worker
+itself does not get overloaded. A poll is an ordinary gRPC call that the server holds for up to
+about a minute. An empty response just means "poll again".
 
-Sticky execution: after a workflow task, the worker also polls a private queue named after itself.
-History sends that execution's next task there, with only the new events. On the sticky queue, the
-task has a schedule-to-start timeout: 5 s by default, according to the docs (not measured here).
-When it expires, History moves the task to the normal queue. Any worker takes it and replays the
-full history. A crash in the middle of an activity is handled by a different timer. When the
-attempt started, History created a timer task for its start-to-close timeout. When this timer
-fires and the attempt is still open, History schedules the retry. From scratch, a task queue is
-this query, plus a visibility deadline instead of a delete, held open by a long-poll endpoint:
+Sticky execution (lesson 4): after a workflow task, the worker also polls a private queue named
+after itself. History sends that execution's next task there, with only the new events. If no one
+takes it from the sticky queue within 5 s (the default, according to the docs; not measured here),
+History moves it to the normal queue. Any worker takes it and replays the full history. A crash in
+the middle of an activity is handled differently. When the attempt started, History stored a timer
+task: a row with a fire time, here start + 30 s. When it fires and the attempt is still open,
+History schedules the retry. From scratch, a task queue is this query plus a long-poll endpoint:
 
 ```sql
 SELECT ... FROM tasks WHERE queue = :q ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
 ```
+
+The worker does not delete the task. It sets a deadline on it. If the worker does not report by
+then, the task becomes visible again, and another worker takes it.
 
 ## The crash lab
 
