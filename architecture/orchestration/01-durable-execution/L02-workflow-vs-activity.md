@@ -112,6 +112,13 @@ next task for this workflow goes to this worker's "sticky" queue and carries onl
 not the whole history. A sticky queue is a private task queue that only this one worker polls. The
 server uses it to send a workflow back to the worker that already has it in memory.
 
+No thread polls for its own activity. When the activity completes, the server records
+`ActivityTaskCompleted` and schedules a new workflow task. The worker's workflow loop takes it, the
+SDK hands the result to the blocked thread, and the call returns. If the cached thread is gone, a
+worker replays the code from the history to the same point. The client that started the workflow
+waits on its own: it long-polls for the workflow's close event. It returns when the code returns
+and the server records `WorkflowExecutionCompleted`, not when the last activity ends.
+
 An activity task is a plain RPC, turned around. The worker gets the activity name and the
 serialized arguments. It calls your Spring bean (`RefundActivitiesImpl`) with ordinary Java. Then it
 reports `RespondActivityTaskCompleted` or `Failed`. Timeouts and retries live on the server, not in
