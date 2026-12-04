@@ -125,7 +125,10 @@ keeps a record, the pending activity. A heartbeat writes its time and details th
 the heartbeat timeout; the next attempt reads the details. The SDK does not send every call: with a
 10 s heartbeat timeout it sends at most one every 8 s, with the latest details. If the attempt has
 already timed out, the server answers "not found", and `heartbeat()` throws. This is the only way a
-running activity learns that the engine gave up on it.
+running activity learns that the engine gave up on it. A heartbeat is a poll, not a push: an
+activity that never heartbeats runs to the end, even when nobody needs its result. The response also
+reports a cancel from the workflow; then `heartbeat()` throws a cancellation exception. Nothing is
+forced: the exception reaches your code, and you normally let it end the activity.
 
 On the receiving side, idempotency keys live in a table like this:
 
