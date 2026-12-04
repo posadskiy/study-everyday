@@ -209,7 +209,8 @@ starts a workflow before any worker polls. The history has two events,
 `WorkflowExecutionStarted` and `WorkflowTaskScheduled`. No activity has run. Then the worker starts,
 and the workflow completes normally.
 
-Part B is the crash lab above. Then change it:
+Part B, with a real server: run `scripts/crash-lab.sh`, as in "The crash lab" section above. Then
+change it:
 
 1. Set `startToCloseTimeout` in `RefundWorkflowImpl` to 10 s and run again. The PSP delay is 25 s.
    So the attempt now times out even without a crash, and the PSP is called again. What does this
