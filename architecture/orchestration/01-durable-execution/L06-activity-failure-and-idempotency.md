@@ -6,17 +6,18 @@ semantics. This lesson is the foundation.
 
 ## The unknown outcome
 
-The worker sends the refund to the PSP, and the response never arrives. From the worker, three
-different worlds look the same:
+The worker sends the refund to the PSP, and the response never arrives. The worker cannot tell
+which of these happened:
 
-- The request never arrived.
-- It was processed, and the response was lost.
-- It is still being processed.
+- The request never reached the PSP. No money moved.
+- The PSP paid the refund, and the response was lost.
+- The PSP is still working on it.
 
-There are only two policies:
+The worker has only two choices:
 
-- Do not retry. In the first world, the customer never gets the refund. This is at-most-once.
-- Retry. In the second world, the customer gets the refund twice. This is at-least-once.
+- Do not retry. If the request never reached the PSP, the customer never gets the refund. This is
+  at-most-once.
+- Retry. If the PSP already paid, the customer gets the refund twice. This is at-least-once.
 
 Payments choose at-least-once and make the repeat harmless. That is idempotency.
 
