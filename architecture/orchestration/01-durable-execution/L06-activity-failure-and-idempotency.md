@@ -119,12 +119,15 @@ the attempt in the pending activity, stores the last failure, and creates a time
 retry. No event is written. Each timeout is a timer task too, tagged with the attempt it belongs
 to. A timer that fires for an old attempt is ignored.
 
-A heartbeat is a `RecordActivityTaskHeartbeat` call. It stores the time and the details in the
-pending activity, so the next attempt can read them. The Java SDK does not send every call: it
-sends at most one heartbeat per 80 % of the heartbeat timeout, and keeps only the latest details in
-between. If the attempt has already timed out, the server answers "not found", and `heartbeat()`
-throws. This is the only way a running activity learns that the engine gave up on it. On the
-receiving side, idempotency keys live in a table like this:
+The activity sends heartbeats, not the server: your code calls `heartbeat(details)`, and the SDK
+sends `RecordActivityTaskHeartbeat`. For each activity that has started but not finished, the server
+keeps a record, the pending activity. A heartbeat writes its time and details there. The time resets
+the heartbeat timeout; the next attempt reads the details. The SDK does not send every call: with a
+10 s heartbeat timeout it sends at most one every 8 s, with the latest details. If the attempt has
+already timed out, the server answers "not found", and `heartbeat()` throws. This is the only way a
+running activity learns that the engine gave up on it.
+
+On the receiving side, idempotency keys live in a table like this:
 
 ```sql
 idempotency(key PRIMARY KEY, request_hash, status, response, created_at)
