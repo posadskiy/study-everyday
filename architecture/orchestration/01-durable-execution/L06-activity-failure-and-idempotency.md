@@ -43,7 +43,8 @@ A good key has three properties:
 - **Stable across attempts.** Derive it from the refund ID, or generate it in the workflow with
   `Workflow.randomUUID()` and pass it in. Never make a UUID inside the activity. Never use the
   attempt number.
-- **Unique per intent.** Two refunds of one payment get two keys.
+- **Unique per intent.** Retries of one refund share one key. Two separate refunds of one payment,
+  for example two partial refunds of 30 and 20 from a payment of 99, get two keys.
 - **Stored by the receiver.** Stripe-style PSPs keep keys for a window, often 24 h. For a repeat,
   they return the original response.
 
