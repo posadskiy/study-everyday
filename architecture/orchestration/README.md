@@ -131,8 +131,8 @@ entries → notify. Activities as Spring beans; a worker app with Spring Boot. *
 "Activities", "Event History"; `temporalio/samples-java`.
 
 **Final check — you can:**
-- Draw a workflow's event history for a refund that crashed after "reserve funds" and explain line
-  by line what replay does.
+- List the event history of a refund that crashed after "reserve funds" and explain, event by
+  event, what replay does.
 - Say which code may run twice (activities) and which must give the same result each time
   (workflow).
 - Choose signal vs query vs update for: "customer adds evidence", "show dispute status", "approve
@@ -654,8 +654,8 @@ version while workflows are running.
 
 ### 3.4 The second family: BPMN and DMN literacy — 4 h
 
-*Re-based:* read the topics, draw the dispute flow in Camunda Modeler or bpmn.io (not run) and write
-the ADR. Running it on an engine through `DisputeSteps` is *stretch*.
+*Re-based:* read the topics, read a ready BPMN model (not run), write the DMN table and the ADR.
+Running a model on an engine through `DisputeSteps` is *stretch*.
 
 **Why it matters.** Banks, insurers and lenders run model-first engines (Camunda, IBM BAW, jBPM,
 Flowable, Pega). Reading and modelling BPMN unlocks that half of the market.
@@ -680,15 +680,17 @@ Flowable, Pega). Reading and modelling BPMN unlocks that half of the market.
 - **One open engine.** Flowable (Apache 2.0) or Camunda (free for local development). Pick one; the
   notation is the transferable part.
 
-**Build:** the dispute flow drawn as BPMN with one boundary timer and the DMN table. An ADR:
-"code-first or model-first for disputes". *Stretch:* run it on Flowable or Camunda, driving the
+**Build:** the DMN routing table (accept / fight / agent). Take a ready BPMN model with a user task
+and a boundary timer from the engine's examples, and write for each element what the engine does
+there. An ADR: "code-first or model-first for disputes". *Stretch:* run it on Flowable or Camunda, driving the
 *same* Spring services through an engine-neutral interface (`DisputeSteps`).
 
 **Sources:** Freund & Rücker, *Real-Life BPMN*; Rücker, *Practical Process Automation* (O'Reilly).
 
 **Final check — you can:**
 - Read any bank's BPMN diagram and explain it to a developer.
-- Draw a boundary timer that escalates a review task, with no notes.
+- Explain what a boundary timer on a review task does, interrupting vs non-interrupting, with no
+  notes.
 - Argue both sides of model-first vs code-first in five minutes, with your own project as the
   example.
 
@@ -808,8 +810,8 @@ answer for each.
 - Run the refund–chargeback collision tests and the test that the agent cannot move money.
 - Ship a workflow change while executions are waiting.
 - Change a prompt and show the eval gate fail.
-- Draw a BPMN process with an escalation timer and a DMN table.
-- Whiteboard one of the 4.3 designs in 45 minutes.
+- Walk through a BPMN process with an escalation timer and a DMN table, element by element.
+- Talk through one of the 4.3 designs in 45 minutes.
 
 **Show**
 

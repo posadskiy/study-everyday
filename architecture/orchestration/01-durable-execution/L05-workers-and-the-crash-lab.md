@@ -210,21 +210,48 @@ starts a workflow before any worker polls. The history has two events,
 and the workflow completes normally.
 
 Part B, with a real server: run `scripts/crash-lab.sh`, as in "The crash lab" section above. Then
-change it:
+two follow-ups:
 
 1. Set `startToCloseTimeout` in `RefundWorkflowImpl` to 10 s and run again. The PSP delay is 25 s.
    So the attempt now times out even without a crash, and the PSP is called again. What does this
    tell you about choosing a timeout?
-2. Run two workers without killing anything, and start ten refunds. Do all activities of one refund
-   run on the same worker?
+2. Do all activities of one refund run on the same worker? This one runs without the script, and
+   nothing is killed. You need four terminals: the server, two workers and the client.
+
+   Terminal 1, the dev server: `temporal server start-dev`.
+
+   Terminals 2 and 3, one worker each, from `payment-disputes` (start the second once the first is
+   up, so the two builds do not overlap):
+
+   ```bash
+   mvn -q spring-boot:run -Dspring-boot.run.arguments="--server.port=0 --refund.psp-delay=PT1S"
+   ```
+
+   Terminal 4, the client, starts ten refunds:
+
+   ```bash
+   for i in $(seq 1 10); do
+     temporal workflow start --type RefundWorkflow --task-queue refund-task-queue \
+       --workflow-id "refund-two-workers-$i" \
+       --input "{\"refundId\":\"r-$i\",\"paymentId\":\"p-$i\",\"amountMinor\":1999,\"currency\":\"EUR\"}"
+   done
+   ```
+
+   Each activity logs its `refundId`. Pick one, say `r-3`, and look for it in terminals 2 and 3.
 
 ## Exercises
 
 1. Move `notifyCustomer` to its own task queue, served by a second worker. Make that worker slow.
    What happens to the PSP and ledger steps of other refunds? (Set the queue with
-   `ActivityOptions.setTaskQueue`.)
-2. Draw the crash lab as a sequence diagram: client, server, worker 1, worker 2, with events 14–19
-   on it. Narrate what worker 2 does during replay.
+   `ActivityOptions.setTaskQueue`.) To make the worker slow, do two things. First, sleep in
+   `notifyCustomer`, as `submitToPsp` does with `refund.psp-delay`; keep it under the 30 s
+   `startToCloseTimeout`, say 10 s. Second, give that worker one activity slot
+   (`maxConcurrentActivityExecutionSize = 1`). With the default 200 slots, ten slow notifications
+   run in parallel and nothing waits.
+2. Change the crash: worker 1 dies after `postLedger` wrote the ledger entry, before it reported
+   the result. Without running it, predict: which activities run on worker 2, how many ledger
+   entries a real ledger ends up with, and how long the refund takes. What does worker 2 do during
+   replay?
 
 ## Answers
 
@@ -238,6 +265,10 @@ Lab:
 Exercises:
 
 1. The PSP and ledger steps of other refunds stay fast. They are on a different queue, served by
-   different workers. Only notifications queue up.
-2. Worker 2's replay: validate and reserve come from the history. `submitToPsp` is already
-   scheduled, so the code waits. After the retry's result (event 19), the workflow continues live.
+   different workers. Only notifications queue up: with one slot and 10 s each, the tenth waits
+   about 90 s. Its refund completes that late, but its money moved on time.
+2. Worker 2 replays: `validate`, `reserveFunds` and `submitToPsp` return their results from the
+   history and do not run. `postLedger` is scheduled but has no result, so the code waits for it.
+   After about 30 s (`startToCloseTimeout`) the server retries it on worker 2, then
+   `notifyCustomer` runs live. `postLedger` ran twice. The fake ledger is a map in each JVM, so it
+   shows one entry, but a real ledger has two unless `postLedger` is idempotent (lesson 6).

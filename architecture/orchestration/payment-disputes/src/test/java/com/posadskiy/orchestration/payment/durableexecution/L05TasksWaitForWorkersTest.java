@@ -55,5 +55,6 @@ class L05TasksWaitForWorkersTest {
         // getResult() blocks until the workflow completes.
         assertThat(WorkflowStub.fromTyped(workflow).getResult(String.class)).isEqualTo("done:ref-1");
         assertThat(activities.calls).containsExactly("validate", "reserve", "psp");
+        Histories.print("after workflow completed", client.fetchHistory(WORKFLOW_ID));
     }
 }

@@ -46,4 +46,4 @@ mvn -q spring-boot:run
 
 ## Final check (module 1.1)
 
-You can explain workflow vs activity, draw replay after a crash, and pick signal vs query vs update for three scenarios — without notes.
+You can explain workflow vs activity, explain replay after a crash, and pick signal vs query vs update for three scenarios — without notes.

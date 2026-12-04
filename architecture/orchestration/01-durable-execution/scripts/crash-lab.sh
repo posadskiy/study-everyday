@@ -72,6 +72,8 @@ wait_for_log "$LOG/worker1.log" "submitToPsp" 30
 
 echo ">>> worker 1 is inside submitToPsp - killing it with SIGKILL"
 kill -9 "$W1"
+# Reap it ourselves: otherwise bash prints a "Killed: 9" job notice later, which looks like a failure.
+wait "$W1" 2>/dev/null || true
 START=$SECONDS
 
 echo ">>> starting worker 2 (PSP delay PT1S); the refund must now finish by itself"

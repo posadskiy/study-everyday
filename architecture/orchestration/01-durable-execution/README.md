@@ -71,6 +71,6 @@ None of the sources covers child workflows, continue-as-new, queries or updates 
 
 ## After the module
 
-You can draw the history of a refund whose worker died inside the PSP call and explain what replay
+You can list the history of a refund whose worker died inside the PSP call and explain what replay
 does; say which code may run twice and which must be deterministic; choose signal, query or update
 for an interaction; and answer the lesson 10 questions without notes.
