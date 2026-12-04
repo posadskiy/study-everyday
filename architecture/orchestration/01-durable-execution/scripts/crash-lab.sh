@@ -76,8 +76,15 @@ START=$SECONDS
 
 echo ">>> starting worker 2 (PSP delay PT1S); the refund must now finish by itself"
 start_worker worker2 PT1S
-timeout "$WAIT_LIMIT" temporal workflow show --workflow-id "$WF_ID" --follow >"$LOG/history.log" 2>&1 \
-  || { echo "refund did not finish within ${WAIT_LIMIT}s; see $LOG" >&2; exit 1; }
+# No `timeout` command on macOS: follow the history in the background and wait with a deadline.
+temporal workflow show --workflow-id "$WF_ID" --follow >"$LOG/history.log" 2>&1 &
+SHOW=$!; PIDS+=("$SHOW")
+deadline=$((SECONDS + WAIT_LIMIT))
+while kill -0 "$SHOW" 2>/dev/null; do
+  [ $SECONDS -ge $deadline ] && { echo "refund did not finish within ${WAIT_LIMIT}s; see $LOG" >&2; exit 1; }
+  sleep 1
+done
+wait "$SHOW" || { echo "temporal workflow show failed; see $LOG/history.log" >&2; exit 1; }
 echo ">>> finished after $((SECONDS - START)) s"
 
 show() { grep -E "validate|reserveFunds|submitToPsp|postLedger|notifyCustomer" "$1" | cut -c1-200 || true; }
