@@ -25,12 +25,16 @@ Payments choose at-least-once and make the repeat harmless. That is idempotency.
 
 An operation is idempotent when doing it N times has the same effect as doing it once. "Set status
 to REFUNDED" is idempotent. "Add 1999 to the balance" is not. You make an effect idempotent with a
-key that identifies the intent. The receiver deduplicates on that key:
+key that identifies the intent. The caller sends the key with the request. The receiver stores
+it, and for a key it has seen before it returns the first result and does nothing again.
+
+Here the key is the refund ID. Every retry of this activity sends the same `r-1`, so the PSP pays
+`r-1` only once:
 
 ```java
 public String submitToPsp(RefundRequest r, String reservationId) {
-    // key = the business intent "refund r-1", not the attempt
-    return psp.refund(r.paymentId(), r.amountMinor(), r.refundId());
+    String idempotencyKey = r.refundId();  // "r-1"
+    return psp.refund(r.paymentId(), r.amountMinor(), idempotencyKey);
 }
 ```
 
