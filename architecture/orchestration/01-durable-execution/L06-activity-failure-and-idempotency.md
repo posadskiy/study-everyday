@@ -209,9 +209,19 @@ every call with a closed card. Retry policy: 4 attempts, 1 s, then x2.
   `ActivityFailure` and returns `REFUND_FAILED:CardClosed`. So it completes instead of failing.
 
 On the real server: add a property `refund.psp-fail-first=3` to `RefundActivitiesImpl` that throws
-on the first three calls. Start a refund, and run `temporal workflow describe` again and again.
+on the first three calls. In `RefundWorkflowImpl`, set the initial interval to 10 s, so the retries
+are slow enough to watch. Start a refund, and describe it every second:
+
+```bash
+temporal workflow start --type RefundWorkflow \
+  --task-queue refund-task-queue --workflow-id refund-l6-1 \
+  --input '{"refundId":"r-1","paymentId":"p-1",
+            "amountMinor":1999,"currency":"EUR"}'
+while true; do temporal workflow describe --workflow-id refund-l6-1; sleep 1; done
+```
+
 Watch the pending activity's attempt number and last failure change, while the history stays the
-same.
+same. Stop the loop with Ctrl+C.
 
 ## Exercises
 
