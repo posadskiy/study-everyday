@@ -145,17 +145,19 @@ class L09ChildWorkflowsAndContinueAsNewTest {
                 PayoutBatchWorkflow.class,
                 WorkflowOptions.newBuilder().setTaskQueue(TASK_QUEUE).setWorkflowId("l09-batch").build());
 
-        // 8 payouts, 3 per run: run 1 pays 0-2, run 2 pays 3-5, run 3 pays 6-7.
+        // 11 payouts, 3 per run, so 4 runs: 0-2, 3-5, 6-8, 9-10.
         // start() returns the ID of the first run; we need it to read that run's history later.
-        WorkflowExecution firstRun = WorkflowClient.start(workflow::run, 0, 8);
+        WorkflowExecution firstRun = WorkflowClient.start(workflow::run, 0, 11);
         // getResult() blocks until the last run completes: it follows the chain of runs.
         String result = WorkflowStub.fromTyped(workflow).getResult(String.class);
 
-        assertThat(result).isEqualTo("all 8 payouts done");
+        assertThat(result).isEqualTo("all 11 payouts done");
         assertThat(activities.calls).containsExactly(
-                "payout-0", "payout-1", "payout-2", "payout-3", "payout-4", "payout-5", "payout-6", "payout-7");
+                "payout-0", "payout-1", "payout-2", "payout-3", "payout-4", "payout-5", "payout-6", "payout-7",
+                "payout-8", "payout-9", "payout-10");
 
-        // The first run holds only its own three payouts and ends by handing over to the next run.
+        // The first run's history holds only its own payouts: 3 (BATCH), not 11 and not 4 (runs).
+        // It ends by handing over to the next run.
         WorkflowExecutionHistory firstRunHistory = client.fetchHistory("l09-batch", firstRun.getRunId());
         Histories.print("first run of the batch", firstRunHistory);
         List<String> firstRunEvents = Histories.events(firstRunHistory);

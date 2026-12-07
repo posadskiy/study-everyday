@@ -145,6 +145,7 @@ mvn -q test -Dtest=L09ChildWorkflowsAndContinueAsNewTest
 
 - `parentFansOutToChildrenThatEachHaveTheirOwnHistory`: three evidence children run in parallel.
   The parent records three child starts. `evidence-item-1` has its own complete history.
-- `continueAsNewSplitsALongJobIntoRunsWithShortHistories`: eight payouts, three per run. The first
-  run's history holds only its three payouts and ends with `WorkflowExecutionContinuedAsNew`.
+- `continueAsNewSplitsALongJobIntoRunsWithShortHistories`: 11 payouts, 3 per run, so 4 runs. The
+  first run's history holds only its own 3 payouts, not all 11, and ends with
+  `WorkflowExecutionContinuedAsNew`.
   `getResult` follows the chain to the last run, which has a different run ID.
