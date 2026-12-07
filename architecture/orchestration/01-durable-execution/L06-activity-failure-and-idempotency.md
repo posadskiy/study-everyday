@@ -233,11 +233,14 @@ same. Stop the loop with Ctrl+C.
    - submitToPsp: p99 4 s, outages up to 10 minutes;
    - a nightly 20-minute settlement export;
    - notifyCustomer: p99 2 s, duplicates acceptable.
-3. Which of these is safe to retry blindly? What would the others need?
+3. Each step below is an activity, so it can run twice, sometimes at the same time. Is it safe?
+   If not, make it safe within the stated limits.
    - `UPDATE refunds SET status='SENT' WHERE id=?`
-   - `INSERT INTO ledger(refund_id, amount)`, with no unique constraint
-   - `POST /v1/refunds`, with no key
-   - `redis.incr("refund-count")`
+   - `INSERT INTO ledger(refund_id, amount)`. The ledger table belongs to another team: you cannot
+     add a constraint or an index.
+   - `POST /v1/refunds` to a legacy PSP that has no idempotency keys. It can look refunds up by
+     your reference.
+   - `redis.incr("refund-count")`, shown on a dashboard.
 
 ## Answers
 
@@ -245,13 +248,27 @@ Exercises:
 
 1. Two calls, one refund. The second call finds the key already stored and returns the first
    reference. Calls can repeat. Effects must not.
-2. Settings:
-   - validate: start-to-close about 2 s, no heartbeat.
-   - submitToPsp: start-to-close about 15–30 s, schedule-to-close about 15 minutes, backoff capped
-     at about a minute. Idempotency key required.
-   - Export: heartbeat timeout about 10–30 s, start-to-close above the longest run (say 40
-     minutes).
-   - notifyCustomer: start-to-close about 10 s, a few attempts.
-3. The `UPDATE` is idempotent. The `INSERT` needs a unique constraint on `refund_id`; then a
-   duplicate is ignored or detected. The `POST` needs an idempotency key. `incr` is not idempotent:
-   key the counter by refund ID (a set), or accept and document approximate counts.
+2. Rule of thumb: start-to-close well above p99, so a slow but healthy attempt is not cut off and
+   repeated; schedule-to-close is how long the step is still worth retrying; a heartbeat only for
+   long work, where waiting for start-to-close would take too long to notice a dead worker.
+   - validate: start-to-close 2 s, 100 times p99, so a stuck read fails fast and is retried.
+     Schedule-to-close 1 minute: if the database is down longer, fail instead of retrying for
+     days. No heartbeat: it takes milliseconds.
+   - submitToPsp: start-to-close 30 s, several times p99. Cutting a slow call short sends a second
+     refund request. Schedule-to-close 15 minutes, longer than a 10-minute outage, so retries
+     outlast it. No heartbeat: one HTTP call has no progress to report.
+   - Export: start-to-close 40 minutes, above the longest run. Heartbeat 30 s: without it, a dead
+     worker is noticed only after 40 minutes. Schedule-to-close about 3 hours: room for a few
+     retries, still done before the next night.
+   - notifyCustomer: start-to-close 10 s, several times p99. Schedule-to-close 10 minutes: a late
+     message is worth little, and duplicates are fine, so retry freely until then. No heartbeat.
+3. Answers:
+   - `UPDATE`: safe. A second run writes the same value.
+   - `INSERT`: not safe. In one transaction, lock the refund's row in `refunds` with `SELECT ...
+     FOR UPDATE`, then insert only if the ledger has no row for that `refund_id`. Without the
+     lock, two concurrent attempts both see "no row" and both insert.
+   - `POST`: cannot be made fully safe. Before each attempt, look the refund up by your reference
+     and return it if found. That misses an attempt still in flight at the PSP, so run one attempt
+     per refund at a time, and let a daily reconciliation catch what slips through.
+   - `incr`: not safe. Count unique IDs instead: `SADD counted-refunds <refundId>`, and show
+     `SCARD`.
