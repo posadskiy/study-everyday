@@ -69,7 +69,10 @@ itself does not get overloaded. A poll is an ordinary gRPC call that the server 
 about a minute. An empty response just means "poll again".
 
 Sticky execution (lesson 2): after a workflow task, the worker also polls a private queue named
-after itself. History sends that execution's next task there, with only the new events. The task
+after itself. The name includes a random UUID, and the worker sends it with each completed
+workflow task. History stores it in the execution's state and sends that execution's next task
+there, with only the new events. A restarted worker gets a new UUID, so it never takes tasks from
+its old queue. That is correct: it has no cache. The task
 goes to the normal queue instead, with the full history, when:
 
 - it is the first task of a new execution;
