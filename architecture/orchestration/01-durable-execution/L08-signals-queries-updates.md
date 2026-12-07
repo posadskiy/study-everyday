@@ -46,13 +46,32 @@ All handlers run on the workflow thread, under the same determinism rules as the
 **Signals.** `SignalWorkflowExecution` goes to History. History appends `WorkflowExecutionSignaled`,
 and schedules a workflow task if none is pending. Say a workflow task is running on a worker at
 that moment. Then the signal is buffered and written when that task completes, and a new task
-follows right away. Each signal call carries a request ID, and History keeps recent IDs in mutable
-state. So when the SDK retries one call, the server does not deliver the signal twice. A new call
-from your code gets a new ID, so your handler still has to tolerate duplicates. On replay, a signal
+follows right away.
+
+A signal call can also be retried by the client, a kind of retry that earlier lessons did not
+show. Those were server retries of tasks. Here the client SDK in your service resends its own gRPC
+call when the response is lost: the server may have recorded the signal, but the client cannot
+tell. Each signal call carries a request ID, which every resend reuses, and History keeps recent
+IDs in mutable state. So a resend does not deliver the signal twice. A second call from your own
+code gets a new ID, so your handler still has to tolerate duplicates. On replay, a signal
 is delivered at its position in the history. So state built from signals is rebuilt exactly.
-Signalling a workflow that does not exist or is closed fails. Signal-with-start sends a signal and
-starts the workflow first if it does not exist yet. History does both in one transaction, so two
-callers cannot create two workflows.
+Signalling a workflow that does not exist or is closed fails. That is a problem when the caller
+does not know whether the workflow exists yet. Example: a webhook "evidence uploaded" for payment
+`p-1`. If it is the first one, the dispute workflow `dispute-p-1` must be started; if not, it must
+only get the signal. Checking first and then starting is a race: two webhooks at once both see "no
+workflow", and both try to start it.
+
+Signal-with-start is one call that does both: if the workflow with this ID is running, it only
+signals it; otherwise it starts it, and the signal is its first input. History does it in one
+transaction, so there is never a second workflow or a lost signal. In Java, with `dispute` a stub
+created with workflow ID `dispute-p-1`:
+
+```java
+BatchRequest request = client.newSignalWithStartRequest();
+request.add(dispute::run, "p-1");             // start, if dispute-p-1 is not running
+request.add(dispute::addEvidence, "e-42");    // the signal, always delivered
+client.signalWithStart(request);
+```
 
 **Queries.** A query goes to Matching. Matching routes it to the sticky queue of the worker that
 has the execution in its cache. Otherwise, any worker replays the history first. The SDK runs the
@@ -69,6 +88,16 @@ the validator:
 - If it passes, the worker returns an acceptance. History writes `WorkflowExecutionUpdateAccepted`.
   After the handler finishes, History writes `...UpdateCompleted` with the result. This releases
   the caller, whose call was a long poll waiting for this result.
+
+A workflow task is one turn of the workflow code, not a business step. If no task is pending,
+History creates one just for the update. If one is pending, for example after a timer fired, the
+update rides along with it. The worker then does everything in one turn, on one thread. The
+validator runs first, before any workflow code moves. If it passes, the handler and the main code
+that the timer unblocked take turns, switching only where one of them blocks. Both send their
+commands back in the same completion call, together with the acceptance and, if the handler has
+finished, the result. History writes the accepted update at its position among the events, so
+replay runs it in the same order. Do not rely on which of the two runs first: if the handler
+needs a certain state, check it in the validator, or wait for it with `Workflow.await`.
 
 An update to a finished workflow is refused before any validator runs. From scratch: an inbox per
 workflow, drained into the next workflow task, plus a response channel where the caller waits.
