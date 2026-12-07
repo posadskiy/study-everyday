@@ -220,4 +220,5 @@ Exercises:
    them. Replace it with `Workflow.await(Duration.ofDays(30), () -> evidence)`.
 3. `if (!Workflow.await(Duration.ofDays(3), () -> evidence)) { activities.remind(); }`, then
    `Workflow.await(Duration.ofDays(27), () -> evidence)`. If evidence arrives during the first
-   wait, the second returns at once, and no reminder is sent.
+   wait, the second returns at once, and no reminder is sent. `await` waits for the condition to
+   be true, not for a change, and checks it before blocking.
