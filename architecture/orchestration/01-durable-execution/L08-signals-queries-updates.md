@@ -191,8 +191,9 @@ a review case waits up to 7 days for approval:
 - `queryStillWorksAfterTheWorkflowFinished`: reads `APPROVED` from a closed workflow.
 - `withoutApprovalTheSevenDayTimerExpiresTheReview`: nobody acts, and the timer ends the review.
 
-Note the setup method. It polls `stage()` until the workflow has run its first task, because a
-query fails before that.
+The setup method (`start()`, with `@BeforeEach`) starts the workflow and returns at once. The first
+query in a test may arrive before the worker has run the workflow's first task. The server holds
+it until that task completes, so the test needs no wait (`queryReadsStateAndAddsNoEvents`).
 
 ## Exercises
 
@@ -201,11 +202,11 @@ query fails before that.
 2. Make `addEvidence(String evidenceId, String note)` ignore duplicate IDs, and test it. Say you
    later loop over the evidence to call activities. Why must the map have a stable iteration order?
 3. Choose signal, query or update:
-   - an operator pauses a refund for investigation;
-   - a progress bar for a payout batch;
+   - a compliance job checks whether a dispute is still open;
    - an agent changes the refund amount and needs the new fee back;
    - the PSP webhook "refund settled";
-   - a compliance job checks whether a dispute is still open.
+   - a progress bar for a payout batch;
+   - an operator pauses a refund for investigation.
 
 ## Answers
 
@@ -216,8 +217,8 @@ Exercises:
 2. Use a `LinkedHashMap` or a `TreeMap`, keyed by evidence ID. The iteration order decides the
    order of activity commands. An unstable order breaks replay.
 3. Answers:
-   - Pause: signal. One-way, recorded, survives replay.
-   - Progress bar: query, or a read model if many clients poll.
+   - Compliance check: query.
    - New fee: update. It needs the recalculated fee back, with validation.
    - Webhook: signal, idempotent on the refund ID.
-   - Compliance check: query.
+   - Progress bar: query, or a read model if many clients poll.
+   - Pause: signal. One-way, recorded, survives replay.
